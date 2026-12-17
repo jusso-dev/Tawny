@@ -603,6 +603,17 @@ jobs:
           fi
           node ci/ui-fallback.mjs
 
+  dependency-audit:
+    name: zig dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: test and verify build.zig.zon pinning
+        run: |
+          set -euo pipefail
+          python3 -m unittest -v ci/test_zig_dependency_audit.py
+          python3 ci/zig_dependency_audit.py --offline --fail-on-findings
+
   fuzz:
     name: fuzz
     runs-on: ubuntu-latest
