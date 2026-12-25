@@ -75,7 +75,11 @@
     var wrap = el("div", null, "card");
     var t = document.createElement("table");
     var head = document.createElement("tr");
-    headers.forEach(function (h) { head.appendChild(el("th", h)); });
+    headers.forEach(function (h) {
+      var th = el("th", h);
+      th.scope = "col";
+      head.appendChild(th);
+    });
     t.appendChild(head);
     rows.forEach(function (row) {
       var tr = document.createElement("tr");
@@ -166,22 +170,215 @@
     return box;
   }
 
+  function chip(text, tone, title) {
+    var c = el("span", text, "chip" + (tone ? " " + tone : ""));
+    if (title) c.title = title;
+    return c;
+  }
+
+  // Can the endpoint's Windows run a WESP client? About the OS only, and
+  // nothing to act on while Tawny has no WESP sensor, so never coloured.
+  var WESP_LABELS = {
+    capable: "OS eligible",
+    update_required: "Needs an update",
+    upgrade_required: "Needs 25H2 or 26H2",
+    not_supported: "Not supported",
+    unknown: "Not known",
+    not_applicable: "Not applicable"
+  };
+
+  // Where a Windows host's process starts come from (GET /api/fleet/wesp).
+  var PROCESS_SOURCES = {
+    sysmon: ["Sysmon", "good"],
+    security: ["Security log only", "warn"],
+    none: ["Not recorded", "bad"],
+    unknown: ["Not reported", ""]
+  };
+
+  var WINDOWS_RELEASES = {
+    26300: "11 26H2", 26200: "11 25H2", 26100: "11 24H2", 22631: "11 23H2", 22621: "11 22H2", 22000: "11 21H2",
+    19045: "10 22H2", 19044: "10 21H2"
+  };
+  var SERVER_RELEASES = { 26100: "2025", 20348: "2022", 17763: "2019", 14393: "2016" };
+
+  // "Windows 11 25H2 (26200.9818)". Without a known release, just the build.
+  function osText(agent) {
+    var version = agent.os_version && agent.os_version !== "unknown" ? agent.os_version : "";
+    var names = { macos: "macOS", linux: "Linux", windows: "Windows" };
+    var name = names[agent.operating_system] || agent.operating_system || "";
+    if (agent.operating_system !== "windows") return (name + " " + version).trim();
+    var parts = version.split(".");
+    if (parts.length < 3) return (name + " " + version).trim();
+    var build = parts.slice(2).join(".");
+    var release = null;
+    if (agent.os_product_type === "workstation") release = WINDOWS_RELEASES[parts[2]];
+    else if (agent.os_product_type) release = SERVER_RELEASES[parts[2]] ? "Server " + SERVER_RELEASES[parts[2]] : "Server";
+    return release ? "Windows " + release + " (" + build + ")" : "Windows, build " + build;
+  }
+
+  function when(text) {
+    var d = text ? new Date(text.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00")) : null;
+    return d && !isNaN(d) ? d.toLocaleString() : text || "";
+  }
+
+  // `sources` maps an agent id to its process source. Only the Agents page
+  // loads it.
+  function agentsTable(agents, sources) {
+    var heads = ["Host", "Status", "OS", "Agent version", "Last heartbeat"];
+    if (sources) heads.splice(3, 0, "Process starts from", "WESP");
+    return table(heads, agents.map(function (agent) {
+      var link = el("a", agent.hostname || agent.id);
+      link.href = "/agents/" + agent.id;
+      var row = [link, agent.status, osText(agent), agent.agent_version, when(agent.last_heartbeat_at)];
+      if (sources) {
+        var source = PROCESS_SOURCES[sources[agent.id]];
+        var cell = "";
+        if (source) cell = agent.status === "online" ? chip(source[0], source[1]) : el("span", source[1] ? "Last known: " + source[0] : source[0], "muted");
+        row.splice(3, 0, cell, WESP_LABELS[agent.wesp && agent.wesp.state] || "");
+      }
+      return row;
+    }));
+  }
+
   function renderAgents(view) {
     api("GET", "/api/agents").then(function (res) {
       if (res.status !== 200 || !Array.isArray(res.body)) return showError(view.main, res);
-      var rows = res.body.map(function (agent) {
-        var link = el("a", agent.hostname || agent.id);
-        link.href = "/agents/" + agent.id;
-        return [link, agent.status, agent.operating_system, agent.agent_version, agent.last_heartbeat_at];
-      });
-      view.main.appendChild(table(["Host", "Status", "OS", "Version", "Last heartbeat"], rows));
+      view.main.appendChild(agentsTable(res.body, null));
+    });
+  }
+
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many || one + "s"); }
+
+  function windowsHosts(f) {
+    var box = el("section", null, "card fleet");
+    box.appendChild(el("h2", "Windows hosts"));
+    var grid = el("div", null, "facts");
+    function fact(title, chips, note) {
+      var cell = el("div");
+      cell.appendChild(el("h3", title));
+      var row = el("div", null, "row");
+      chips.forEach(function (c) { if (c[0]) row.appendChild(chip(c[0] + " " + c[1], c[2])); });
+      cell.appendChild(row);
+      cell.appendChild(el("p", note, "muted"));
+      grid.appendChild(cell);
+    }
+    var p = f.process_sensors;
+    fact("Process starts come from", [
+      [p.none, "not recorded", "bad"],
+      [p.security, "Security log only", "warn"],
+      [p.sysmon, "Sysmon", "good"],
+      [p.unknown, "not reported", ""],
+      [p.not_online, "offline or stale", ""]
+    ], p.none ? "Nothing records process starts on the hosts marked not recorded. Install Sysmon, or turn on Windows process auditing." : p.security ? "Without Sysmon, some rules cannot fire. The Detections page lists them." : "Every online host that reports a sensor uses Sysmon.");
+    var w = f.states;
+    fact("Windows endpoint security platform (WESP)", [
+      [w.capable, "eligible", ""],
+      [w.update_required, w.update_required === 1 ? "needs an update" : "need an update", ""],
+      [w.upgrade_required, w.upgrade_required === 1 ? "needs 25H2 or 26H2" : "need 25H2 or 26H2", ""],
+      [w.not_supported, "not supported", ""],
+      [w.unknown, "not known", ""]
+    ], "Tawny does not use WESP yet. This shows which versions of Windows could run it, and does not affect protection today.");
+    box.appendChild(grid);
+    return box;
+  }
+
+  // The Agents page: agents, plus what each Windows host is seen with.
+  function renderFleet(view) {
+    Promise.all([api("GET", "/api/agents"), api("GET", "/api/fleet/wesp")]).then(function (both) {
+      var agents = both[0];
+      var fleet = both[1];
+      if (agents.status !== 200 || !Array.isArray(agents.body)) return showError(view.main, agents);
+      var sources = null;
+      if (fleet.status !== 200 || !fleet.body) {
+        view.main.appendChild(el("p", "Could not load the Windows summary. Reload the page to try again.", "error"));
+      } else if (fleet.body.windows_agents) {
+        view.main.appendChild(windowsHosts(fleet.body));
+        sources = {};
+        fleet.body.agents.forEach(function (a) { sources[a.id] = a.process_sensor; });
+      }
+      view.main.appendChild(agentsTable(agents.body, sources));
+    });
+  }
+
+  var SENSOR_NAMES = {
+    sysmon: "Sysmon", security: "Security log", system: "System log", powershell: "PowerShell log",
+    defender: "Microsoft Defender log", code_integrity: "Code Integrity log",
+    proc_poller: "Process poller", libproc: "Process poller", audit_netlink: "Linux audit", audit_log: "Linux audit log", tetragon: "Tetragon"
+  };
+  var SENSOR_FAULTS = { access_denied: "Access denied", failed: "Failed", stopped: "Stopped" };
+
+  // [text, tone, rank]. The lowest rank sorts first.
+  function sensorState(s) {
+    var said = s.reported_state;
+    if (said === "degraded") return ["Degraded", "warn", 1];
+    if (s.state === "running") return ["Delivering", "good", 3];
+    if (s.state === "silent") return s.continuous ? ["Silent", "bad", 0] : ["Quiet", "", 4];
+    if (s.state === "stopped" && said === "missing" && !s.last_event_at) return s.continuous ? ["Not installed", "warn", 1] : ["Not present", "", 5];
+    if (s.state === "stopped") return [SENSOR_FAULTS[said] || "Stopped", "bad", 0];
+    return ["Not known", "", 2];
+  }
+
+  function sensorNote(rows, agent) {
+    function find(source) { return rows.filter(function (s) { return s.source === source; })[0]; }
+    var sysmon = find("sysmon");
+    var security = find("security");
+    if (!sysmon || sysmon.state === "running") return null;
+    var why = sysmon.reported_state === "missing" ? "Sysmon is not installed." : sysmon.state === "silent" ? "Sysmon has gone silent." : "Sysmon has stopped.";
+    if (!security || security.state === "stopped") return why + " The Security log is not delivering either, so Tawny cannot see process starts on this host.";
+    if (agent.process_auditing === false) return why + " Windows process auditing is off, so Tawny cannot see process starts on this host. Install Sysmon, or turn on process auditing.";
+    if (agent.process_auditing == null) return why + " Process starts now depend on Windows process auditing, which this agent could not check.";
+    return why + " Process starts now come from the Security log" + (agent.process_command_lines ? "" : ", without command lines") + ", and some rules cannot fire.";
+  }
+
+  function renderSensors(slot, agent) {
+    var id = agent.id;
+    var online = agent.status === "online";
+    api("GET", "/api/agents/" + id + "/sensors").then(function (res) {
+      slot.appendChild(el("h2", "Sensors"));
+      if (res.status !== 200) return showError(slot, res);
+      if (!res.body.length) {
+        slot.appendChild(el("p", "This agent has not reported its sensors yet.", "muted"));
+        return;
+      }
+      if (!online) slot.appendChild(el("p", "This host is not online. These are the last known states.", "muted"));
+      var note = sensorNote(res.body, agent);
+      if (note) slot.appendChild(el("p", note, "error"));
+      var rows = res.body.map(function (s) { return { s: s, st: sensorState(s) }; });
+      rows.sort(function (a, b) { return a.st[2] - b.st[2] || a.s.sensor.localeCompare(b.s.sensor); });
+      slot.appendChild(table(["Sensor", "State", "Last event", "Events lost", "Alert"], rows.map(function (r) {
+        var s = r.s;
+        var name = el("div");
+        var known = SENSOR_NAMES[s.source];
+        name.appendChild(el("div", known || s.sensor));
+        if (known && known !== s.sensor) name.appendChild(el("div", s.sensor, "muted small"));
+        var alert = "None";
+        if (s.open_alert_id) {
+          alert = el("a", "View alerts");
+          alert.href = "/alerts";
+        }
+        return [name, chip(r.st[0], online ? r.st[1] : ""), when(s.last_event_at) || "None yet", s.events_dropped || 0, alert];
+      })));
+      if (rows.some(function (r) { return r.st[0] === "Quiet"; })) {
+        slot.appendChild(el("p", "Quiet is normal for logs that only record occasional events.", "muted"));
+      }
     });
   }
 
   function renderAgent(view, id) {
+    var facts = el("div");
+    view.main.appendChild(facts);
+    var sensors = el("div");
+    view.main.appendChild(sensors);
     api("GET", "/api/agents/" + id).then(function (res) {
-      if (res.status !== 200) return showError(view.main, res);
-      view.main.appendChild(el("p", (res.body.hostname || id) + " · " + (res.body.status || ""), "muted"));
+      if (res.status !== 200) return showError(facts, res);
+      var line = el("p", null, "row");
+      line.appendChild(el("strong", res.body.hostname || id));
+      line.appendChild(el("span", [res.body.status, osText(res.body)].filter(Boolean).join(" · "), "muted"));
+      facts.appendChild(line);
+      if (res.body.operating_system === "windows" && res.body.wesp) {
+        facts.appendChild(el("p", "Windows endpoint security platform (WESP): " + res.body.wesp.reason + " Tawny does not use WESP yet, so this does not affect protection.", "muted"));
+      }
+      renderSensors(sensors, res.body);
     });
     renderProcessTree(view, id);
     renderActions(view, id);
@@ -836,7 +1033,10 @@
     ["Windows process starts from Office", "event_type:process_start AND parent.name:[winword.exe, excel.exe, outlook.exe]"],
     ["PowerShell script blocks with Invoke-Expression", "event_type:powershell_script_block AND script_block.text:*Invoke-Expression*"],
     ["Failed Windows logons in last 24h", "last:24h AND event_type:user_logon_failed"],
-    ["Degraded Windows sensors", "event_type:sensor_health AND status:degraded"]
+    ["Degraded Windows sensors", "event_type:sensor_health AND status:degraded"],
+    ["Process starts seen without Sysmon", "last:24h AND event_type:process_start AND sensor:security"],
+    ["Drivers loaded in last 7 days", "last:7d AND event_type:driver_load"],
+    ["Security tools switched off", "last:7d AND event_type:security_product_change"]
   ];
 
   function renderHunt(view) {
@@ -952,11 +1152,61 @@
     loadHunts();
   }
 
+  var EVENT_NAMES = {
+    wmi_event: "WMI activity", driver_load: "Driver loads", process_access: "Process memory access", registry_set: "Registry changes",
+    registry_create: "Registry changes", registry_delete: "Registry changes", registry_rename: "Registry changes",
+    process_tamper: "Process tampering", remote_thread: "Threads started in other processes", network_connect: "Network connections",
+    file_delete: "File deletions", file_create: "File creation", sensor_change: "Sysmon changes", image_load: "Loaded libraries", dns_query: "DNS queries"
+  };
+
+  function missingText(items) {
+    var out = [];
+    items.forEach(function (m) {
+      var event = m.match(/^(\S+) events$/);
+      var text = event ? EVENT_NAMES[event[1]] || m : "Field " + m;
+      if (out.indexOf(text) < 0) out.push(text);
+    });
+    return out.join(", ");
+  }
+
+  // How many enabled rules work on each kind of Windows host.
+  function renderSensorFit(view) {
+    var slot = el("div");
+    view.main.appendChild(slot);
+    api("GET", "/api/alert-rules/sensor-fit").then(function (res) {
+      slot.appendChild(el("h2", "Rules by Windows sensor"));
+      if (res.status !== 200 || !res.body) return showError(slot, res);
+      slot.appendChild(el("p", "Some rules need events or details that only Sysmon records. Without Sysmon, those rules cannot fire.", "muted"));
+      var live = res.body.profiles.filter(function (p) { return p.status !== "planned"; });
+      var planned = res.body.profiles.filter(function (p) { return p.status === "planned"; })[0];
+      var feeds = live.some(function (p) { return p.enabled_indicators.can_match + p.enabled_indicators.cannot_match > 0; });
+      slot.appendChild(table(["Host type", "Work fully", "Work partly", "Cannot fire"].concat(feeds ? ["Threat indicators"] : []), live.map(function (p) {
+        var r = p.enabled_rules;
+        var i = p.enabled_indicators;
+        var row = [p.label, r.full, r.partial, r.blind ? chip(r.blind, "bad") : 0];
+        if (feeds) row.push(i.cannot_match ? chip(i.cannot_match + " of " + (i.can_match + i.cannot_match) + " cannot match", "bad") : "All " + i.can_match + " can match");
+        return row;
+      })));
+      if (planned) {
+        var n = planned.enabled_rules;
+        slot.appendChild(el("p", "Estimate only: a future sensor for the Windows endpoint security platform (WESP), used in place of Sysmon, would fully support " + n.full + " of these " + (n.full + n.partial + n.blind) + " rules. Tawny does not have one today.", "muted"));
+      }
+      if (res.body.unassessed) slot.appendChild(el("p", plural(res.body.unassessed, "rule") + " could not be assessed, because " + (res.body.unassessed === 1 ? "it does" : "they do") + " not read named fields.", "muted"));
+      var blind = res.body.rules.filter(function (r) { return r.is_enabled && r.profiles.windows_eventlog && r.profiles.windows_eventlog.fit === "blind"; });
+      if (!blind.length) return;
+      var more = document.createElement("details");
+      more.appendChild(el("summary", plural(blind.length, "enabled rule") + " cannot fire on a host without Sysmon"));
+      more.appendChild(table(["Rule", "What is missing"], blind.map(function (r) { return [r.name, missingText(r.profiles.windows_eventlog.missing)]; })));
+      slot.appendChild(more);
+    });
+  }
+
   function renderDetections(view) {
     var status = el("div");
     view.main.appendChild(status);
     var tableSlot = el("div");
     view.main.appendChild(tableSlot);
+    renderSensorFit(view);
     function loadRules() {
       api("GET", "/api/alert-rules").then(function (res) {
         tableSlot.textContent = "";
@@ -1289,7 +1539,7 @@
         renderAlerts(view);
       } else if (path === "/agents") {
         view = shell("/agents", "Agents", null);
-        renderAgents(view);
+        renderFleet(view);
       } else if (agent) {
         view = shell("/agents", "Agent", "Live telemetry.");
         renderAgent(view, agent[1]);

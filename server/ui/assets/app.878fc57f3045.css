@@ -7,6 +7,8 @@
   --color-border: oklch(0.305 0.012 58);
   --color-accent: oklch(0.62 0.13 60);
   --color-danger: oklch(0.65 0.2 25);
+  --color-success: oklch(0.72 0.12 150);
+  --color-warning: oklch(0.78 0.12 80);
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -90,7 +92,10 @@ button.linkish {
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-end; margin-bottom: 18px; }
 h2 { font-size: 18px; font-weight: 600; margin: 22px 0 10px; }
-.card + .card, .card + h2, .row + .card { margin-top: 12px; }
+.card + .card, .card + h2, .row + .card, div + .card { margin-top: 12px; }
+/* Wide tables scroll inside their card, not the page. */
+.shell > main { min-width: 0; }
+.card { overflow-x: auto; }
 .chip {
   display: inline-block;
   border: 1px solid var(--color-border);
@@ -99,6 +104,19 @@ h2 { font-size: 18px; font-weight: 600; margin: 22px 0 10px; }
   font-size: 13px;
   text-decoration: none;
 }
+.chip.good { color: var(--color-success); border-color: color-mix(in oklch, var(--color-success) 45%, transparent); }
+.chip.warn { color: var(--color-warning); border-color: color-mix(in oklch, var(--color-warning) 45%, transparent); }
+.chip.bad { color: var(--color-danger); border-color: color-mix(in oklch, var(--color-danger) 55%, transparent); }
+.fleet { margin-bottom: 12px; }
+.fleet h2 { margin-top: 0; }
+.fleet h3 { font-size: 13px; font-weight: 550; margin: 0 0 8px; color: var(--color-muted-foreground); }
+.facts p { margin: 10px 0 0; font-size: 13px; }
+.small { font-size: 12px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+details { margin-top: 12px; }
+summary { cursor: pointer; }
+summary:focus-visible, a:focus-visible, button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+details .card { margin-top: 10px; }
 .attack-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 8px; overflow-x: auto; }
 .attack-col h3 { font-size: 13px; font-weight: 600; margin: 0 0 6px; color: var(--color-muted-foreground); }
 .attack-cell {
