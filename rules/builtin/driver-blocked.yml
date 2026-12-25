@@ -1,0 +1,11 @@
+id: tawny-builtin:driver-blocked
+title: Windows refused to load a driver
+description: Code Integrity blocked a driver (3023 or 3077), for example one on the Microsoft vulnerable driver blocklist. The block worked. Find out what tried to load it.
+kind: atomic
+event_type: code_integrity_block
+level: high
+tags:
+  - attack.privilege-escalation
+  - attack.t1068
+where:
+  block.driver: 'true'

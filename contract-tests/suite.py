@@ -2018,6 +2018,9 @@ class RoleAndIncidentContractTests(unittest.TestCase):
             ("GET", "/api/alerts", None, 200, 200),
             ("GET", "/api/incidents", None, 200, 200),
             ("GET", "/api/attack/coverage", None, 200, 200),
+            ("GET", "/api/fleet/wesp", None, 200, 200),
+            ("GET", "/api/alert-rules/sensor-fit", None, 200, 200),
+            ("GET", f"/api/agents/{agent['agent_id']}/sensors", None, 200, 200),
             ("POST", "/api/hunts/run", {"query": "event_type:process_start"}, None, 403),
             ("POST", f"/api/agents/{agent['agent_id']}/actions", {"action_type": "kill_process", "payload": {"pid": 1}}, 201, 403),
             ("POST", "/api/suppression-rules", {"name": "no reason", "scope": "all_rules", "operator": "equals", "payload_path": "contract.never", "match_value": "x"}, 400, 403),
@@ -2186,6 +2189,90 @@ class RoleAndIncidentContractTests(unittest.TestCase):
             self.assertEqual(bad, 400)
         finally:
             call("DELETE", f"/api/alert-rules/{rule['id']}", {})
+
+    def test_fleet_wesp_readiness_and_agent_sensors(self) -> None:
+        agent = windows_agent()
+        aid = agent["agent_id"]
+
+        def fleet_row() -> tuple[dict, dict]:
+            code, fleet, raw = call("GET", "/api/fleet/wesp")
+            self.assertEqual(code, 200, raw[:400])
+            assert isinstance(fleet, dict)
+            return fleet, next(a for a in fleet["agents"] if a["id"] == aid)
+
+        # Enrolled as "11", which names no build: not enough to say.
+        fleet, row = fleet_row()
+        self.assertEqual(fleet["tawny_sensor"], "planned")
+        self.assertIn({"release": "25H2", "build": "10.0.26200.9818"}, fleet["minimum_builds"])
+        self.assertEqual((row["state"], row["platform_reported_at"]), ("unknown", None))
+        self.assertEqual(sum(fleet["states"].values()), fleet["windows_agents"])
+
+        def health(version: str, sysmon: str) -> dict:
+            return event("agent_health", {
+                "sensor_version": "0.1.0", "buffer_depth": 0, "uptime_seconds": 60,
+                "platform": {"os_version": version, "product_type": "workstation", "wesp_runtime": True},
+                "sensors": [
+                    {"name": "Microsoft-Windows-Sysmon/Operational", "status": sysmon, "source": "sysmon", "last_event_age_seconds": 2, "events_dropped": 3},
+                    {"name": "Security", "status": "running", "source": "security", "last_event_age_seconds": 1, "events_dropped": 0},
+                ],
+            })
+
+        # The heartbeat's facts replace the enrolment version.
+        code, _b, raw = post_events(agent, [health("10.0.26200.9817", "running")])
+        self.assertEqual(code, 202, raw[:400])
+        _fleet, row = fleet_row()
+        self.assertEqual((row["state"], row["process_sensor"], row["os_version"]), ("update_required", "sysmon", "10.0.26200.9817"))
+        code, _b, raw = post_events(agent, [health("10.0.26200.9818", "stopped")])
+        self.assertEqual(code, 202, raw[:400])
+        _fleet, row = fleet_row()
+        self.assertEqual((row["state"], row["process_sensor"], row["wesp_runtime"]), ("capable", "security", True))
+
+        code, one, raw = call("GET", f"/api/agents/{aid}")
+        self.assertEqual(code, 200, raw[:300])
+        assert isinstance(one, dict)
+        self.assertEqual(one["wesp"]["state"], "capable")
+        self.assertEqual(one["os_product_type"], "workstation")
+
+        code, sensors, raw = call("GET", f"/api/agents/{aid}/sensors")
+        self.assertEqual(code, 200, raw[:300])
+        assert isinstance(sensors, list)
+        by_name = {s["sensor"]: s for s in sensors}
+        sysmon = by_name["Microsoft-Windows-Sysmon/Operational"]
+        self.assertEqual((sysmon["state"], sysmon["source"], sysmon["events_dropped"], sysmon["continuous"]), ("stopped", "sysmon", 3, True))
+        # It was running and stopped: that is an alert.
+        self.assertIsNotNone(sysmon["open_alert_id"])
+        self.assertIsNone(by_name["Security"]["open_alert_id"])
+        for path in (f"/api/agents/{uuid.uuid4()}/sensors", "/api/agents/not-a-uuid/sensors"):
+            code, _b, _raw = call("GET", path)
+            self.assertEqual(code, 404, path)
+
+    def test_rule_sensor_fit(self) -> None:
+        name = uniq("fit")
+        code, rule, raw = call("POST", "/api/alert-rules/sigma", {"rule_yaml": (
+            f"title: {name}\nid: {uuid.uuid4()}\nlogsource:\n  product: windows\n  category: process_creation\n"
+            "detection:\n  selection:\n    ParentCommandLine|contains: fit-check\n  condition: selection\nlevel: low\n"
+        ), "is_enabled": True})
+        self.assertIn(code, (200, 201), raw[:400])
+        try:
+            code, fit, raw = call("GET", "/api/alert-rules/sensor-fit")
+            self.assertEqual(code, 200, raw[:400])
+            assert isinstance(fit, dict)
+            mine = next(r for r in fit["rules"] if r["name"] == name)
+            self.assertEqual(mine["profiles"]["windows_sysmon"]["fit"], "full")
+            self.assertEqual(mine["profiles"]["windows_eventlog"]["fit"], "blind")
+            self.assertEqual(mine["profiles"]["windows_eventlog"]["missing"], ["parent.command_line"])
+            planned = [p["id"] for p in fit["profiles"] if p["status"] == "planned"]
+            self.assertEqual(planned, ["windows_wesp"])
+            self.assertGreaterEqual(next(p for p in fit["profiles"] if p["id"] == "windows_eventlog")["enabled_rules"]["blind"], 1)
+            code, lin, raw = call("GET", "/api/alert-rules/sensor-fit?platform=linux")
+            self.assertEqual(code, 200, raw[:300])
+            assert isinstance(lin, dict)
+            self.assertNotIn("windows_sysmon", [p["id"] for p in lin["profiles"]])
+            bad, _b, _raw = call("GET", "/api/alert-rules/sensor-fit?platform=solaris")
+            self.assertEqual(bad, 400)
+        finally:
+            if isinstance(rule, dict) and rule.get("id"):
+                call("DELETE", f"/api/alert-rules/{rule['id']}", {})
 
     def test_zz_entra_sign_in_with_mock_provider(self) -> None:
         if os.environ.get("TAWNY_OIDC_ALLOW_LOOPBACK", "") not in ("1", "true"):

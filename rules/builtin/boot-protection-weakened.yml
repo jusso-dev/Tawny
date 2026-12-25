@@ -1,0 +1,16 @@
+id: tawny-builtin:boot-protection-weakened
+title: Driver signing or normal boot was switched off
+description: bcdedit turned on test signing, turned off integrity checks, or set the next boot to safe mode, where most security tools do not start.
+kind: atomic
+event_type: process_start
+level: high
+tags:
+  - attack.defense-impairment
+  - attack.t1685
+where:
+  - Image|endswith: '\bcdedit.exe'
+    CommandLine|contains|all: ['testsigning', ' on']
+  - Image|endswith: '\bcdedit.exe'
+    CommandLine|contains|all: ['nointegritychecks', ' on']
+  - Image|endswith: '\bcdedit.exe'
+    CommandLine|contains|all: ['/set', 'safeboot']

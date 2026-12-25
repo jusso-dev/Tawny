@@ -1,0 +1,14 @@
+id: tawny-builtin:process-auditing-off
+title: Process or logon auditing was switched off
+description: The audit policy stopped recording successful process starts or logons (Security 4719). Tawny uses process auditing when Sysmon is not running, so this can blind the host.
+kind: atomic
+event_type: audit_policy_change
+level: high
+tags:
+  - attack.defense-impairment
+  - attack.t1685.001
+where:
+  audit.subcategory:
+    - 'process_creation'
+    - 'logon'
+  audit.success_removed: 'true'

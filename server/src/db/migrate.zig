@@ -17,6 +17,8 @@ const agent_hardening_sql = @embedFile("migrations/0007_agent_hardening.sql");
 const agent_hardening_version = "0007_agent_hardening";
 const server_analyst_sql = @embedFile("migrations/0008_server_analyst.sql");
 const server_analyst_version = "0008_server_analyst";
+const platform_facts_sql = @embedFile("migrations/0009_platform_facts.sql");
+const platform_facts_version = "0009_platform_facts";
 
 pub fn apply(allocator: std.mem.Allocator, conn: *pg.Conn) !void {
     try conn.execSimple(
@@ -37,6 +39,7 @@ pub fn apply(allocator: std.mem.Allocator, conn: *pg.Conn) !void {
     try applyScript(allocator, conn, windows_response_version, windows_response_sql, true);
     try applyScript(allocator, conn, agent_hardening_version, agent_hardening_sql, true);
     try applyScript(allocator, conn, server_analyst_version, server_analyst_sql, true);
+    try applyScript(allocator, conn, platform_facts_version, platform_facts_sql, true);
     try conn.execSimple("GRANT EXECUTE ON FUNCTION tawny_purge_expired(timestamptz) TO tawny_jobs");
     try ensurePartitions(conn);
 }

@@ -120,8 +120,9 @@ fn compileInner(c: *Ctx, text: []const u8, out: *Compiled) (Fail || error{OutOfM
         if (root.get("where") == null) return c.fail("where is required", .{});
         out.rule = .{ .atomic = .{
             .event_type = (root.get("event_type") orelse return c.fail("event_type is required", .{})).str() orelse return c.fail("event_type must be text", .{}),
-            .expr = try where(c, root.get("where")),
+            .expr = undefined,
         } };
+        out.rule.atomic.expr = try where(c, out.rule.atomic.event_type, root);
         try writeRule(w, out.rule);
         out.json = json.written();
         return;
@@ -143,8 +144,9 @@ fn compileInner(c: *Ctx, text: []const u8, out: *Compiled) (Fail || error{OutOfM
                     .event_type = (s.get("event_type") orelse return c.fail("step {d} needs event_type", .{i + 1})).str() orelse return c.fail("step {d} event_type must be text", .{i + 1}),
                     .count = if (s.get("count")) |n| try positive(c, n, "count") else 1,
                     .by = if (s.get("by")) |b| try byFields(c, b) else by,
-                    .expr = try where(c, s.get("where")),
+                    .expr = undefined,
                 };
+                steps[i].expr = try where(c, steps[i].event_type, s);
                 if (steps[i].by.len != by.len) return c.fail("step {d} by has a different number of fields", .{i + 1});
             }
             out.rule = .{ .sequence = .{ .within_seconds = within, .steps = steps } };
@@ -160,8 +162,9 @@ fn compileInner(c: *Ctx, text: []const u8, out: *Compiled) (Fail || error{OutOfM
                 .window_seconds = window,
                 .min = min,
                 .distinct = if (root.get("distinct")) |d| d.str() orelse return c.fail("distinct must be a path", .{}) else null,
-                .expr = try where(c, root.get("where")),
+                .expr = undefined,
             } };
+            out.rule.threshold.expr = try where(c, out.rule.threshold.event_type, root);
             if (out.rule.threshold.distinct) |d| {
                 if (c.map.lookup(d)) |t| {
                     if (t == .path) out.rule.threshold.distinct = t.path;
@@ -173,12 +176,25 @@ fn compileInner(c: *Ctx, text: []const u8, out: *Compiled) (Fail || error{OutOfM
     out.json = json.written();
 }
 
-fn where(c: *Ctx, node: ?yaml.Node) (Fail || error{OutOfMemory})!ast.Node {
+/// `where` and, when present, `and not unless`. `node` is the rule or a step.
+fn where(c: *Ctx, event_type: []const u8, node: yaml.Node) (Fail || error{OutOfMemory})!ast.Node {
+    const want = try selection(c, "where", event_type, node.get("where"));
+    const except = node.get("unless") orelse return want;
+    if (except == .null) return want;
+    const inner = try c.arena.create(ast.Node);
+    inner.* = try selection(c, "unless", event_type, except);
+    const both = try c.arena.alloc(ast.Node, 2);
+    both[0] = want;
+    both[1] = .{ .not = inner };
+    return .{ .all_of = both };
+}
+
+fn selection(c: *Ctx, comptime what: []const u8, event_type: []const u8, node: ?yaml.Node) (Fail || error{OutOfMemory})!ast.Node {
     const n = node orelse return .{ .constant = true };
     if (n == .null) return .{ .constant = true };
-    return switch (try sigma.compileSelection(c.arena, c.map, n)) {
+    return switch (try sigma.compileSelection(c.arena, c.map, event_type, n)) {
         .ok => |e| e,
-        .rejected => |why| c.fail("where: {s}", .{why}),
+        .rejected => |why| c.fail(what ++ ": {s}", .{why}),
     };
 }
 

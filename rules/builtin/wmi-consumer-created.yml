@@ -1,0 +1,15 @@
+id: tawny-builtin:wmi-consumer-created
+title: A WMI event consumer runs a command
+description: A WMI event consumer that runs a command line or a script was created (Sysmon 20). Fileless malware uses these to survive a restart.
+kind: atomic
+event_type: wmi_event
+level: high
+tags:
+  - attack.persistence
+  - attack.t1546.003
+where:
+  EventType: 'WmiConsumerEvent'
+  Operation: 'Created'
+  Type:
+    - 'Command Line'
+    - 'Script'

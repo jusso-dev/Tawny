@@ -1,0 +1,19 @@
+id: tawny-builtin:event-log-cleared
+title: A security event log was cleared
+description: The Security, System, Application, PowerShell, Sysmon, Defender or Code Integrity log was cleared (Security 1102, System 104).
+kind: atomic
+event_type: log_cleared
+level: high
+tags:
+  - attack.defense-impairment
+  - attack.t1685.005
+where:
+  log.name:
+    - 'Security'
+    - 'System'
+    - 'Application'
+    - 'Windows PowerShell'
+    - 'Microsoft-Windows-PowerShell/Operational'
+    - 'Microsoft-Windows-Sysmon/Operational'
+    - 'Microsoft-Windows-Windows Defender/Operational'
+    - 'Microsoft-Windows-CodeIntegrity/Operational'

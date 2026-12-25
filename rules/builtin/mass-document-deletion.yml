@@ -1,0 +1,23 @@
+id: tawny-builtin:mass-document-deletion
+title: One process deleted many documents
+description: One process deleted 200 or more office documents, PDFs or images within a minute (Sysmon 23 and 26). Seen when ransomware replaces files with encrypted copies. Also seen when someone deletes a large folder.
+kind: threshold
+event_type: file_delete
+by: process.entity_id
+window: 1m
+min: 200
+level: medium
+tags:
+  - attack.impact
+  - attack.t1486
+where:
+  file.extension:
+    - 'doc'
+    - 'docx'
+    - 'xls'
+    - 'xlsx'
+    - 'ppt'
+    - 'pptx'
+    - 'pdf'
+    - 'jpg'
+    - 'png'

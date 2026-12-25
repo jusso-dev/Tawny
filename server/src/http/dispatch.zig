@@ -21,6 +21,7 @@ const state = @import("state.zig");
 const permissions = @import("permissions.zig");
 const incidents_http = @import("../routes/incidents.zig");
 const attack_http = @import("../routes/attack.zig");
+const fleet_http = @import("../routes/fleet.zig");
 const oidc_http = @import("../routes/oidc.zig");
 const settings_http = @import("../routes/settings.zig");
 
@@ -178,6 +179,11 @@ fn route(
             if (try stopLimited(request, io, web, policy_web_read)) return;
             return agents.listAgentEvents(allocator, conn, request, web, parts[2], target);
         }
+        if (parts.len == 4 and std.mem.eql(u8, parts[3], "sensors") and method == .GET) {
+            const web = try needWeb(request, resolved) orelse return;
+            if (try stopLimited(request, io, web, policy_web_read)) return;
+            return fleet_http.agentSensors(allocator, conn, request, web, parts[2]);
+        }
         if (parts.len == 4 and std.mem.eql(u8, parts[3], "process-tree") and method == .GET) {
             const web = try needWeb(request, resolved) orelse return;
             if (try stopLimited(request, io, web, policy_web_read)) return;
@@ -217,6 +223,11 @@ fn route(
             const web = try needAdmin(request, resolved) orelse return;
             if (try stopLimited(request, io, web, policy_web_read)) return;
             return alerts.createPredicate(allocator, io, conn, request, web);
+        }
+        if (parts.len == 3 and std.mem.eql(u8, parts[2], "sensor-fit") and method == .GET) {
+            const web = try needWeb(request, resolved) orelse return;
+            if (try stopLimited(request, io, web, policy_web_read)) return;
+            return fleet_http.sensorFit(allocator, conn, request, web, target);
         }
         if (parts.len == 3 and std.mem.eql(u8, parts[2], "exposures") and method == .POST) {
             const web = try needAdmin(request, resolved) orelse return;
@@ -382,6 +393,12 @@ fn route(
             return incidents_http.setStatus(allocator, io, conn, request, web, parts[2]);
         }
         return notFound(request);
+    }
+
+    if (parts.len == 3 and std.mem.eql(u8, parts[0], "api") and std.mem.eql(u8, parts[1], "fleet") and std.mem.eql(u8, parts[2], "wesp") and method == .GET) {
+        const web = try needWeb(request, resolved) orelse return;
+        if (try stopLimited(request, io, web, policy_web_read)) return;
+        return fleet_http.wespReadiness(allocator, conn, request, web);
     }
 
     if (parts.len == 3 and std.mem.eql(u8, parts[0], "api") and std.mem.eql(u8, parts[1], "attack") and std.mem.eql(u8, parts[2], "coverage") and method == .GET) {

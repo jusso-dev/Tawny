@@ -1,0 +1,11 @@
+id: tawny-builtin:process-image-replaced
+title: A running process had its image replaced
+description: The image of a process no longer matches the file it was started from (Sysmon 25). Seen in process hollowing.
+kind: atomic
+event_type: process_tamper
+level: high
+tags:
+  - attack.privilege-escalation
+  - attack.t1055.012
+where:
+  tamper.type: 'Image is replaced'

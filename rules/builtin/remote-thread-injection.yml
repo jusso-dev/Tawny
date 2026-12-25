@@ -1,0 +1,17 @@
+id: tawny-builtin:remote-thread-injection
+title: A thread was started in another process
+description: A program in a user-writable folder started a thread in another process, or any program started one in LSASS or Winlogon (Sysmon 8). Common in process injection.
+kind: atomic
+event_type: remote_thread
+level: high
+tags:
+  - attack.privilege-escalation
+  - attack.t1055
+where:
+  - SourceImage|contains:
+      - '\Users\'
+      - '\ProgramData\'
+      - '\Temp\'
+  - TargetImage|endswith:
+      - '\lsass.exe'
+      - '\winlogon.exe'

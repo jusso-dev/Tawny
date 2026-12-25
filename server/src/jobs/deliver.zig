@@ -275,6 +275,14 @@ fn pascalEvent(event_type: []const u8) []const u8 {
     if (std.mem.eql(u8, event_type, "agent_tamper")) return "AgentTamper";
     if (std.mem.eql(u8, event_type, "agent_silent")) return "AgentSilent";
     if (std.mem.eql(u8, event_type, "sensor_silent")) return "SensorSilent";
+    if (std.mem.eql(u8, event_type, "driver_load")) return "DriverLoad";
+    if (std.mem.eql(u8, event_type, "process_tamper")) return "ProcessTamper";
+    if (std.mem.eql(u8, event_type, "code_integrity_block")) return "CodeIntegrityBlock";
+    if (std.mem.eql(u8, event_type, "log_cleared")) return "LogCleared";
+    if (std.mem.eql(u8, event_type, "audit_policy_change")) return "AuditPolicyChange";
+    if (std.mem.eql(u8, event_type, "security_product_change")) return "SecurityProductChange";
+    if (std.mem.eql(u8, event_type, "sensor_change")) return "SensorChange";
+    if (std.mem.eql(u8, event_type, "wmi_event")) return "WmiEvent";
     return event_type;
 }
 
@@ -302,6 +310,7 @@ test "sentinel event names cover the Windows event log types" {
     try std.testing.expectEqualStrings("UserLogonFailed", pascalEvent("user_logon_failed"));
     try std.testing.expectEqualStrings("PowershellScriptBlock", pascalEvent("powershell_script_block"));
     try std.testing.expectEqualStrings("SensorHealth", pascalEvent("sensor_health"));
+    try std.testing.expectEqualStrings("DriverLoad", pascalEvent("driver_load"));
     try std.testing.expectEqualStrings("unknown_type", pascalEvent("unknown_type"));
 }
 

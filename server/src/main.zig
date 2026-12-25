@@ -483,6 +483,8 @@ comptime {
     _ = @import("routes/settings.zig");
     _ = @import("routes/incidents.zig");
     _ = @import("routes/attack.zig");
+    _ = @import("routes/fleet.zig");
+    _ = @import("wesp.zig");
     _ = @import("routes/oidc.zig");
     _ = @import("detect/incidents.zig");
     _ = @import("detect/incidents_test.zig");
@@ -510,6 +512,8 @@ comptime {
     _ = @import("detect/sequence.zig");
     _ = @import("detect/threshold.zig");
     _ = @import("detect/builtin.zig");
+    _ = @import("detect/builtin_test.zig");
+    _ = @import("detect/sensor_fit.zig");
     _ = @import("detect/correlation_test.zig");
     _ = @import("routes/hunts.zig");
     _ = @import("routes/feeds.zig");

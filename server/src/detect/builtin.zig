@@ -19,6 +19,20 @@ pub const files = [_]struct { name: []const u8, text: []const u8 }{
     .{ .name = "office-spawns-shell.yml", .text = @embedFile("builtin/office-spawns-shell.yml") },
     .{ .name = "service-in-user-writable-folder.yml", .text = @embedFile("builtin/service-in-user-writable-folder.yml") },
     .{ .name = "encoded-powershell-then-connect.yml", .text = @embedFile("builtin/encoded-powershell-then-connect.yml") },
+    .{ .name = "lsass-memory-access.yml", .text = @embedFile("builtin/lsass-memory-access.yml") },
+    .{ .name = "remote-thread-injection.yml", .text = @embedFile("builtin/remote-thread-injection.yml") },
+    .{ .name = "process-image-replaced.yml", .text = @embedFile("builtin/process-image-replaced.yml") },
+    .{ .name = "untrusted-driver-loaded.yml", .text = @embedFile("builtin/untrusted-driver-loaded.yml") },
+    .{ .name = "driver-blocked.yml", .text = @embedFile("builtin/driver-blocked.yml") },
+    .{ .name = "defender-protection-off.yml", .text = @embedFile("builtin/defender-protection-off.yml") },
+    .{ .name = "event-log-cleared.yml", .text = @embedFile("builtin/event-log-cleared.yml") },
+    .{ .name = "process-auditing-off.yml", .text = @embedFile("builtin/process-auditing-off.yml") },
+    .{ .name = "sysmon-reconfigured.yml", .text = @embedFile("builtin/sysmon-reconfigured.yml") },
+    .{ .name = "system-recovery-disabled.yml", .text = @embedFile("builtin/system-recovery-disabled.yml") },
+    .{ .name = "boot-protection-weakened.yml", .text = @embedFile("builtin/boot-protection-weakened.yml") },
+    .{ .name = "wmi-consumer-created.yml", .text = @embedFile("builtin/wmi-consumer-created.yml") },
+    .{ .name = "wesp-debug-permission.yml", .text = @embedFile("builtin/wesp-debug-permission.yml") },
+    .{ .name = "mass-document-deletion.yml", .text = @embedFile("builtin/mass-document-deletion.yml") },
 };
 
 /// Seeding runs once per process and again when the tenant count changes.

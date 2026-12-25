@@ -65,21 +65,36 @@ techniques:
   - id: T1547.001
     telemetry: [registry_set, file_create]
     response: [quarantine_file]
+  - id: T1542.003
+    telemetry: []
+    response: [isolate_host]
   - id: T1112
     telemetry: [registry_set]
     response: []
   - id: T1546.004
     telemetry: [file_create]
     response: []
+  - id: T1546.003
+    telemetry: [wmi_event, process_start]
+    response: [isolate_host]
   - id: T1548.002
     telemetry: [process_start, registry_set]
     response: [kill_process]
   - id: T1055
-    telemetry: []
+    telemetry: [remote_thread, process_access, process_tamper, image_load]
     response: [kill_process, isolate_host]
+  - id: T1055.012
+    telemetry: [process_tamper]
+    response: [kill_process, isolate_host]
+  - id: T1068
+    telemetry: [driver_load, code_integrity_block]
+    response: [isolate_host]
   - id: T1027
     telemetry: [process_start, powershell_script_block]
     response: [kill_process]
+  - id: T1620
+    telemetry: [powershell_script_block]
+    response: [kill_process, isolate_host]
   - id: T1036
     telemetry: [process_start]
     response: [kill_process, quarantine_file]
@@ -90,19 +105,22 @@ techniques:
     telemetry: [process_start]
     response: [kill_process]
   - id: T1574.001
-    telemetry: [file_create]
+    telemetry: [file_create, image_load]
     response: [quarantine_file]
   - id: T1070
     telemetry: [process_start]
     response: []
   - id: T1685
-    telemetry: [sensor_health, agent_tamper, process_start]
+    telemetry: [sensor_health, agent_tamper, security_product_change, sensor_change, process_start]
     response: [isolate_host]
   - id: T1685.001
-    telemetry: [sensor_health, agent_tamper]
+    telemetry: [sensor_health, agent_tamper, audit_policy_change]
+    response: [isolate_host]
+  - id: T1685.005
+    telemetry: [log_cleared, process_start]
     response: [isolate_host]
   - id: T1003.001
-    telemetry: [process_start]
+    telemetry: [process_access, process_start]
     response: [kill_process, isolate_host]
   - id: T1003.008
     telemetry: [process_start]
@@ -165,7 +183,7 @@ techniques:
     telemetry: [process_start, network_connect]
     response: [kill_process, quarantine_file]
   - id: T1486
-    telemetry: [file_create]
+    telemetry: [file_create, file_delete]
     response: [kill_process, isolate_host]
   - id: T1490
     telemetry: [process_start]

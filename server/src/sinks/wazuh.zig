@@ -117,6 +117,9 @@ fn buildJson(
     var tel_occ: []const u8 = "null";
     var tel_recv: []const u8 = "null";
     var tel_payload: []const u8 = "null";
+    var tel_sensor: []const u8 = "null";
+    var owned_sensor: ?[]u8 = null;
+    defer if (owned_sensor) |p| allocator.free(p);
     var owned_type: ?[]u8 = null;
     var owned_occ: ?[]u8 = null;
     var owned_recv: ?[]u8 = null;
@@ -130,6 +133,13 @@ fn buildJson(
         tel_id = try std.fmt.allocPrint(allocator, "{d}", .{ev.id});
         owned_type = try util.escapeJson(allocator, ev.event_type);
         tel_type = owned_type.?;
+        // Kept when the payload is too big to send, so a rule can still tell
+        // which sensor saw the event.
+        if (try util.payloadSensor(allocator, ev.payload)) |name| {
+            defer allocator.free(name);
+            owned_sensor = try util.escapeJson(allocator, name);
+            tel_sensor = owned_sensor.?;
+        }
         const occ_raw = try jsonTimeAlloc(allocator, ev.occurred_at);
         defer allocator.free(occ_raw);
         const recv_raw = try jsonTimeAlloc(allocator, ev.received_at);
@@ -147,7 +157,7 @@ fn buildJson(
 
     const omitted = telemetry != null and !include_payload;
     return std.fmt.allocPrint(allocator,
-        \\{{"integration":"tawny","event_kind":"alert","alert_id":{d},"alert_title":{s},"alert_description":{s},"alert_severity":{s},"alert_status":{s},"alert_created_at":{s},"rule_id":{s},"agent_id":{s},"tenant_id":{s},"agent_hostname":{s},"agent_os":{s},"agent_os_version":{s},"agent_architecture":{s},"agent_version":{s},"telemetry_id":{s},"telemetry_type":{s},"telemetry_occurred_at":{s},"telemetry_received_at":{s},"telemetry_payload_json":{s},"telemetry_payload_omitted":{s}}}
+        \\{{"integration":"tawny","event_kind":"alert","alert_id":{d},"alert_title":{s},"alert_description":{s},"alert_severity":{s},"alert_status":{s},"alert_created_at":{s},"rule_id":{s},"agent_id":{s},"tenant_id":{s},"agent_hostname":{s},"agent_os":{s},"agent_os_version":{s},"agent_architecture":{s},"agent_version":{s},"telemetry_id":{s},"telemetry_type":{s},"telemetry_sensor":{s},"telemetry_occurred_at":{s},"telemetry_received_at":{s},"telemetry_payload_json":{s},"telemetry_payload_omitted":{s}}}
     , .{
         alert.id,
         title,
@@ -165,6 +175,7 @@ fn buildJson(
         version,
         tel_id,
         tel_type,
+        tel_sensor,
         tel_occ,
         tel_recv,
         tel_payload,
@@ -233,7 +244,7 @@ const sample_event = Telemetry{
     .event_type = "process_snapshot",
     .occurred_at = "2026-05-14T08:00:00Z",
     .received_at = "2026-05-14T08:00:01Z",
-    .payload = "{\"processes\":[{\"name\":\"suspicious.exe\",\"pid\":4242}]}",
+    .payload = "{\"sensor\":\"sysmon\",\"processes\":[{\"name\":\"suspicious.exe\",\"pid\":4242}]}",
 };
 
 test "wazuh syslog matches decoder and high-severity rule" {
@@ -251,6 +262,7 @@ test "wazuh syslog matches decoder and high-severity rule" {
     try std.testing.expectEqualStrings("high", root.get("alert_severity").?.string);
     try std.testing.expectEqualStrings(sample_agent.tenant_id, root.get("tenant_id").?.string);
     try std.testing.expectEqualStrings("process_snapshot", root.get("telemetry_type").?.string);
+    try std.testing.expectEqualStrings("sysmon", root.get("telemetry_sensor").?.string);
     try std.testing.expect(root.get("telemetry_payload_omitted").?.bool == false);
     const payload = root.get("telemetry_payload_json").?.string;
     try std.testing.expect(std.mem.indexOf(u8, payload, "\"pid\":4242") != null);

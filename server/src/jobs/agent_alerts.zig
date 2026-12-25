@@ -280,6 +280,9 @@ pub const SensorReport = struct {
     state: []const u8,
     /// Seconds since the sensor's last event, when the agent knows it.
     last_event_age_seconds: ?i64 = null,
+    /// `sensor` id its events carry. Only agent_health says.
+    source: ?[]const u8 = null,
+    events_dropped: ?i64 = null,
 };
 
 /// Ingest hook for `sensor_health` and `agent_health`. Upserts the per-sensor
@@ -320,15 +323,21 @@ pub fn recordSensor(
     const state_text = @tagName(state);
     const changed = !had or !std.mem.eql(u8, prev.rows[0].cols[0] orelse "", state_text);
 
+    var dbuf: [24]u8 = undefined;
+    const dropped: ?[]const u8 = if (report.events_dropped) |n| std.fmt.bufPrint(&dbuf, "{d}", .{@max(n, 0)}) catch null else null;
     try conn.execNoRows(
-        \\INSERT INTO sensor_status (tenant_id, agent_id, sensor, state, state_since, was_running, continuous, last_event_at, updated_at)
-        \\VALUES ($1::uuid, $2::uuid, $3, $4, $5::timestamptz, $6::boolean, $7::boolean, $8::timestamptz, $5::timestamptz)
+        \\INSERT INTO sensor_status (tenant_id, agent_id, sensor, state, state_since, was_running, continuous, last_event_at, updated_at,
+        \\  source, events_dropped)
+        \\VALUES ($1::uuid, $2::uuid, $3, $4, $5::timestamptz, $6::boolean, $7::boolean, $8::timestamptz, $5::timestamptz,
+        \\  $9, COALESCE($10::bigint, 0))
         \\ON CONFLICT (tenant_id, agent_id, sensor) DO UPDATE SET
         \\  state = EXCLUDED.state,
         \\  state_since = CASE WHEN sensor_status.state = EXCLUDED.state THEN sensor_status.state_since ELSE EXCLUDED.state_since END,
         \\  was_running = sensor_status.was_running OR EXCLUDED.was_running,
         \\  last_event_at = COALESCE(EXCLUDED.last_event_at, sensor_status.last_event_at),
-        \\  updated_at = EXCLUDED.updated_at
+        \\  updated_at = EXCLUDED.updated_at,
+        \\  source = COALESCE(EXCLUDED.source, sensor_status.source),
+        \\  events_dropped = COALESCE($10::bigint, sensor_status.events_dropped)
     , &.{
         .{ .text = tenant },
         .{ .text = agent_id },
@@ -338,6 +347,8 @@ pub fn recordSensor(
         .{ .text = if (state == .running) "true" else "false" },
         .{ .text = if (isContinuous(report.sensor)) "true" else "false" },
         if (last_event) |l| .{ .text = l } else .{ .null = {} },
+        if (report.source) |v| .{ .text = v } else .{ .null = {} },
+        if (dropped) |v| .{ .text = v } else .{ .null = {} },
     });
 
     if (state == .running) {
@@ -456,11 +467,13 @@ pub fn sensorReports(allocator: std.mem.Allocator, event_type: []const u8, paylo
             const st = item.object.get("status") orelse continue;
             if (name != .string or st != .string) continue;
             if (name.string.len == 0 or name.string.len > 200) continue;
-            const age: ?i64 = if (item.object.get("last_event_age_seconds")) |a| switch (a) {
-                .integer => |n| n,
-                else => null,
-            } else null;
-            try out.append(allocator, .{ .sensor = name.string, .state = st.string, .last_event_age_seconds = age });
+            try out.append(allocator, .{
+                .sensor = name.string,
+                .state = st.string,
+                .last_event_age_seconds = intField(item.object, "last_event_age_seconds"),
+                .source = strField(item.object, "source"),
+                .events_dropped = intField(item.object, "events_dropped"),
+            });
             if (out.items.len == 32) break;
         }
     }
@@ -489,10 +502,12 @@ pub fn onTamper(allocator: std.mem.Allocator, io: std.Io, conn: *pg.Conn, tenant
     allocator.free(id);
 }
 
-/// Ingest hook for `agent_health`: record update state and key protection.
+/// Ingest hook for `agent_health`: record platform facts, update state and key
+/// protection.
 pub fn recordHealth(conn: *pg.Conn, tenant: []const u8, agent_id: []const u8, payload: std.json.Value, now_rfc3339: []const u8) !void {
     if (payload != .object) return;
     const obj = payload.object;
+    try recordPlatform(conn, tenant, agent_id, obj, now_rfc3339);
     const key = strField(obj, "key_protection");
     var state: ?[]const u8 = null;
     var version: ?[]const u8 = null;
@@ -516,6 +531,39 @@ pub fn recordHealth(conn: *pg.Conn, tenant: []const u8, agent_id: []const u8, pa
         if (version) |v| .{ .text = v } else .{ .null = {} },
         .{ .text = now_rfc3339 },
     });
+}
+
+/// Record `agent_health.platform`: the OS version now (enrolment only knew the
+/// version then), client or server Windows, and whether the WESP files exist.
+fn recordPlatform(conn: *pg.Conn, tenant: []const u8, agent_id: []const u8, obj: std.json.ObjectMap, now_rfc3339: []const u8) !void {
+    const p = obj.get("platform") orelse return;
+    if (p != .object) return;
+    const version = blk: {
+        const v = p.object.get("os_version") orelse return;
+        if (v != .string or v.string.len == 0 or v.string.len > 128) return;
+        break :blk v.string;
+    };
+    const product: ?[]const u8 = if (strField(p.object, "product_type")) |t| known: {
+        for ([_][]const u8{ "workstation", "domain_controller", "server" }) |k| if (std.mem.eql(u8, k, t)) break :known t;
+        break :known null;
+    } else null;
+    const runtime: ?bool = if (p.object.get("wesp_runtime")) |r| (if (r == .bool) r.bool else null) else null;
+    try conn.execNoRows(
+        \\UPDATE agents SET os_version = $3, os_product_type = $4, wesp_runtime = $5::boolean, platform_reported_at = $6::timestamptz
+        \\WHERE id = $1::uuid AND tenant_id = $2::uuid
+    , &.{
+        .{ .text = agent_id },
+        .{ .text = tenant },
+        .{ .text = version },
+        if (product) |t| .{ .text = t } else .{ .null = {} },
+        if (runtime) |r| .{ .text = if (r) "true" else "false" } else .{ .null = {} },
+        .{ .text = now_rfc3339 },
+    });
+}
+
+fn intField(obj: std.json.ObjectMap, name: []const u8) ?i64 {
+    const v = obj.get(name) orelse return null;
+    return if (v == .integer) v.integer else null;
 }
 
 fn strField(obj: std.json.ObjectMap, name: []const u8) ?[]const u8 {
@@ -558,6 +606,15 @@ test "sensor reports come from sensor_health and agent_health" {
     try std.testing.expectEqual(@as(usize, 2), r2.len);
     try std.testing.expectEqual(@as(?i64, 4), r2[0].last_event_age_seconds);
     try std.testing.expectEqualStrings("dns", r2[1].sensor);
+
+    var p3 = try std.json.parseFromSlice(std.json.Value, a,
+        \\{"sensors":[{"name":"Security","status":"running","source":"security","events_dropped":7}]}
+    , .{});
+    defer p3.deinit();
+    const r3 = try sensorReports(a, "agent_health", p3.value);
+    defer a.free(r3);
+    try std.testing.expectEqualStrings("security", r3[0].source.?);
+    try std.testing.expectEqual(@as(?i64, 7), r3[0].events_dropped);
 }
 
 const default_tenant = "00000000-0000-0000-0000-000000000001";
@@ -730,12 +787,32 @@ test "agent_tamper raises one alert per event and health records update state" {
     try std.testing.expectEqual(@as(usize, 1), try countOpen(allocator, conn, sensor_agent, .agent_tamper));
 
     var h = try std.json.parseFromSlice(std.json.Value, allocator,
-        \\{"key_protection":"dpapi","update":{"state":"staged","version":"0.2.0"}}
+        \\{"key_protection":"dpapi","update":{"state":"staged","version":"0.2.0"},
+        \\ "platform":{"os_version":"10.0.26200.9818","product_type":"workstation","wesp_runtime":true}}
     , .{});
     defer h.deinit();
     try recordHealth(conn, default_tenant, sensor_agent, h.value, "2026-05-14T08:00:00Z");
     const rows = try query(allocator, conn, "SELECT key_protection || '|' || update_state || '|' || update_version FROM agents WHERE id = $1::uuid", &.{.{ .text = sensor_agent }});
     defer rows.deinit();
     try std.testing.expectEqualStrings("dpapi|staged|0.2.0", rows.rows[0].cols[0].?);
+    {
+        const facts = try query(allocator, conn, "SELECT os_version || '|' || os_product_type || '|' || wesp_runtime::text FROM agents WHERE id = $1::uuid", &.{.{ .text = sensor_agent }});
+        defer facts.deinit();
+        try std.testing.expectEqualStrings("10.0.26200.9818|workstation|true", facts.rows[0].cols[0].?);
+    }
+    // An older agent without platform facts leaves them alone, and a product
+    // type outside the list is not stored.
+    var old = try std.json.parseFromSlice(std.json.Value, allocator, "{\"key_protection\":\"dpapi\"}", .{});
+    defer old.deinit();
+    try recordHealth(conn, default_tenant, sensor_agent, old.value, "2026-05-14T08:01:00Z");
+    var odd = try std.json.parseFromSlice(std.json.Value, allocator, "{\"platform\":{\"os_version\":\"10.0.26300.1\",\"product_type\":\"toaster\"}}", .{});
+    defer odd.deinit();
+    try recordHealth(conn, default_tenant, sensor_agent, odd.value, "2026-05-14T08:02:00Z");
+    {
+        const facts = try query(allocator, conn, "SELECT os_version, os_product_type, wesp_runtime::text FROM agents WHERE id = $1::uuid", &.{.{ .text = sensor_agent }});
+        defer facts.deinit();
+        try std.testing.expectEqualStrings("10.0.26300.1", facts.rows[0].cols[0].?);
+        try std.testing.expect(facts.rows[0].cols[1] == null and facts.rows[0].cols[2] == null);
+    }
     try conn.execSimple("ROLLBACK");
 }

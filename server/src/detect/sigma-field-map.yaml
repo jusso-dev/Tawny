@@ -13,7 +13,9 @@
 # A field not listed here, and not already a dotted Tawny path, rejects the
 # whole rule.
 #
-# logsources: Sigma logsource to Tawny event type. `event_ids` picks the
+# logsources: Sigma logsource to Tawny event type. `fields` holds names that
+# mean something else under that logsource (`Hashes` of a driver, `EventType` of
+# a WMI event) and wins over the list above. `event_ids` picks the
 # event type from the rule's EventID values (Security and System channels).
 # `keyword_fields` lists the only fields a Sigma keyword list is matched
 # against; there is no whole-payload text search.
@@ -66,6 +68,38 @@ fields:
     values:
       'true': outbound
       'false': inbound
+  # Two processes (Sysmon 8 and 10): the actor is `process`, the other `target`
+  SourceImage: process.image
+  SourceProcessId: process.pid
+  SourceProcessGuid: process.guid
+  SourceUser:
+    join: [process.user.domain, process.user.name]
+    sep: '\'
+  TargetImage: target.image
+  TargetProcessId: target.pid
+  TargetProcessGuid: target.guid
+  TargetUser:
+    join: [target.user.domain, target.user.name]
+    sep: '\'
+  GrantedAccess: granted_access
+  CallTrace: call_trace
+  StartAddress: thread.start_address
+  StartModule: thread.start_module
+  StartFunction: thread.start_function
+  # Loaded images and drivers (Sysmon 6, 7)
+  ImageLoaded: file.path
+  Signed: file.signature.signed
+  Signature: file.signature.signer
+  SignatureStatus: file.signature.status
+  # WMI subscriptions (Sysmon 19, 20, 21)
+  Operation: wmi.operation
+  EventNamespace: wmi.namespace
+  Query: wmi.query
+  Destination: wmi.destination
+  Consumer: wmi.consumer
+  Filter: wmi.filter
+  # Audit policy (Security 4719)
+  SubcategoryGuid: audit.subcategory_guid
   # DNS (Sysmon 22)
   QueryName: dns.query
   QueryStatus: dns.status
@@ -145,9 +179,35 @@ logsources:
   - product: windows
     category: file_delete
     event_type: file_delete
+    fields:
+      Hashes: {hashes: file.hashes}
   - product: windows
     category: image_load
     event_type: image_load
+    fields:
+      Hashes: {hashes: file.hashes}
+      OriginalFileName: file.original_file_name
+      Company: file.company
+  - product: windows
+    category: driver_load
+    event_type: driver_load
+    fields:
+      Hashes: {hashes: file.hashes}
+  - product: windows
+    category: process_tampering
+    event_type: process_tamper
+    fields:
+      Type: tamper.type
+  - product: windows
+    category: wmi_event
+    event_type: wmi_event
+    fields:
+      EventType: wmi.kind
+      Name: wmi.name
+      Type: wmi.type
+      User:
+        join: [user.domain, user.name]
+        sep: '\'
   - product: windows
     category: create_remote_thread
     event_type: remote_thread
@@ -161,11 +221,26 @@ logsources:
   - product: windows
     service: security
     event_ids:
+      1102: log_cleared
       4624: user_logon
       4625: user_logon_failed
       4672: special_privileges
       4688: process_start
+      4719: audit_policy_change
   - product: windows
     service: system
     event_ids:
+      104: log_cleared
       7045: service_create
+  - product: windows
+    service: windefend
+    event_ids:
+      5001: security_product_change
+      5010: security_product_change
+      5012: security_product_change
+      5013: security_product_change
+  - product: windows
+    service: codeintegrity-operational
+    event_ids:
+      3023: code_integrity_block
+      3077: code_integrity_block

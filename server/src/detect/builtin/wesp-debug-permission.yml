@@ -1,0 +1,12 @@
+id: tawny-builtin:wesp-debug-permission
+title: A program was given WESP debug access
+description: The WespPermissions value was set under Image File Execution Options. It gives a program test access to the Windows endpoint security platform and belongs only on isolated test machines.
+kind: atomic
+event_type: registry_set
+level: high
+tags:
+  - attack.defense-impairment
+  - attack.t1685
+where:
+  registry.key|contains: '\Image File Execution Options\'
+  registry.value_name: 'WespPermissions'

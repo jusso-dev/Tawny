@@ -12,6 +12,7 @@ const ingest_v2 = @import("../ingest/v2.zig");
 const ingest_entity = @import("../ingest/entity.zig");
 const legacy = @import("../ingest/legacy.zig");
 const process_store = @import("../ingest/process_store.zig");
+const wesp = @import("../wesp.zig");
 const agent_alerts = @import("../jobs/agent_alerts.zig");
 
 /// Route permissions, enforced by http/permissions.zig before the handler runs.
@@ -229,7 +230,18 @@ fn auth_parse_ts(text: []const u8) ?i64 {
 }
 
 fn agentSummaryJson(allocator: std.mem.Allocator, cols: []const ?[]u8) ![]u8 {
-    // id, hostname, os, os_version, agent_version, arch, status, last_hb, enrolled, public_ip
+    // id, hostname, os, os_version, agent_version, arch, status, last_hb, enrolled, public_ip, tags,
+    // os_product_type, wesp_runtime
+    const verdict = wesp.classify(.{
+        .os = cols[2] orelse "",
+        .os_version = cols[3] orelse "",
+        .product_type = cols[11],
+        .runtime = if (cols[12]) |t| std.mem.eql(u8, t, "true") else null,
+    });
+    const product = try util.nullOrJsonString(allocator, cols[11]);
+    defer allocator.free(product);
+    const why = try util.escapeJson(allocator, verdict.reason);
+    defer allocator.free(why);
     const id = try util.escapeJson(allocator, cols[0] orelse "");
     defer allocator.free(id);
     const host = try util.escapeJson(allocator, cols[1] orelse "");
@@ -263,13 +275,13 @@ fn agentSummaryJson(allocator: std.mem.Allocator, cols: []const ?[]u8) ![]u8 {
     }
     defer allocator.free(tags_json);
     return std.fmt.allocPrint(allocator,
-        \\{{"id":{s},"hostname":{s},"operating_system":{s},"os_version":{s},"agent_version":{s},"architecture":{s},"status":{s},"last_heartbeat_at":{s},"enrolled_at":{s},"public_ip":{s},"tags":{s}}}
-    , .{ id, host, os, osv, ver, arch, status, lhb, enr, pip, tags_json });
+        \\{{"id":{s},"hostname":{s},"operating_system":{s},"os_version":{s},"agent_version":{s},"architecture":{s},"status":{s},"last_heartbeat_at":{s},"enrolled_at":{s},"public_ip":{s},"tags":{s},"os_product_type":{s},"wesp":{{"state":"{s}","reason":{s}}}}}
+    , .{ id, host, os, osv, ver, arch, status, lhb, enr, pip, tags_json, product, @tagName(verdict.state), why });
 }
 
 const agent_select =
     \\SELECT id::text, hostname, operating_system, os_version, agent_version, architecture, status,
-    \\       last_heartbeat_at::text, enrolled_at::text, public_ip, tags::text
+    \\       last_heartbeat_at::text, enrolled_at::text, public_ip, tags::text, os_product_type, wesp_runtime::text
     \\FROM agents
 ;
 

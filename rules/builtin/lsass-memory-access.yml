@@ -1,0 +1,33 @@
+id: tawny-builtin:lsass-memory-access
+title: A process opened LSASS with memory read access
+description: A process opened lsass.exe with rights that allow reading its memory (Sysmon 10). Used to steal credentials. Other security products do this too, so suppress the ones you run.
+kind: atomic
+event_type: process_access
+level: high
+tags:
+  - attack.credential-access
+  - attack.t1003.001
+where:
+  TargetImage|endswith: '\lsass.exe'
+  GrantedAccess:
+    - '0x1010'
+    - '0x1038'
+    - '0x1410'
+    - '0x1418'
+    - '0x1438'
+    - '0x143a'
+    - '0x1f0fff'
+    - '0x1f1fff'
+    - '0x1f2fff'
+    - '0x1f3fff'
+    - '0x1fffff'
+unless:
+  - SourceImage:
+      - 'C:\Windows\System32\csrss.exe'
+      - 'C:\Windows\System32\lsass.exe'
+      - 'C:\Windows\System32\services.exe'
+      - 'C:\Windows\System32\svchost.exe'
+      - 'C:\Windows\System32\wininit.exe'
+      - 'C:\Windows\System32\wbem\WmiPrvSE.exe'
+  - SourceImage|startswith: 'C:\ProgramData\Microsoft\Windows Defender\Platform\'
+    SourceImage|endswith: '\MsMpEng.exe'

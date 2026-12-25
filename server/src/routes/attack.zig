@@ -1,8 +1,8 @@
 //! GET /api/attack/coverage (docs/architecture/target-edr.md section 6).
 //!
 //! Three states per technique, each from its own source:
-//!   telemetry  a healthy agent (seen in 15 minutes, no failed sensor) sent
-//!              one of the technique's event types in the last 24 hours
+//!   telemetry  an agent seen in 15 minutes sent one of the technique's event
+//!              types in the last 24 hours, from a sensor that has not stopped
 //!   detection  an enabled rule in this tenant lists the technique
 //!   response   an action in coverage.yaml applies on the platform
 //! No state is read from another. A technique with a rule but no telemetry
@@ -156,6 +156,31 @@ fn freeRows(allocator: std.mem.Allocator, rows: []pg.Row) void {
     allocator.free(rows);
 }
 
+/// Event types seen in the last 24 hours from agents that heartbeated in the
+/// last 15 minutes. Events from a sensor that has since stopped do not count:
+/// the host no longer has that telemetry. Its other sensors still do. A host
+/// without Sysmon is not blank, it just has no Sysmon event types.
+///
+/// `sensor_status.state` holds `running`, `silent`, `stopped` or `unknown`
+/// (agent_alerts.classify), not the agent's own words. The payload is only
+/// read for agents that have a stopped sensor.
+fn seenEventTypes(arena: std.mem.Allocator, conn: *pg.Conn, tenant: []const u8, platform: ?[]const u8) ![]pg.Row {
+    return conn.exec(arena,
+        \\WITH down AS (
+        \\  SELECT agent_id, array_agg(sensor) AS sensors FROM sensor_status
+        \\  WHERE tenant_id = $1::uuid AND (state = 'stopped' OR (continuous AND state = 'silent'))
+        \\  GROUP BY agent_id)
+        \\SELECT DISTINCT te.event_type FROM telemetry_events te
+        \\JOIN agents ag ON ag.id = te.agent_id
+        \\LEFT JOIN down ON down.agent_id = te.agent_id
+        \\WHERE te.tenant_id = $1::uuid AND te.received_at >= now() - interval '24 hours'
+        \\  AND ag.revoked_at IS NULL AND ag.last_heartbeat_at >= now() - interval '15 minutes'
+        \\  AND ($2::text IS NULL OR ag.operating_system = $2)
+        \\  AND CASE WHEN down.sensors IS NULL THEN true
+        \\    ELSE NOT (coalesce(te.payload->>'channel', '') = ANY (down.sensors)) END
+    , &.{ .{ .text = tenant }, if (platform) |p| .{ .text = p } else .{ .null = {} } });
+}
+
 pub fn coverage(
     allocator: std.mem.Allocator,
     conn: *pg.Conn,
@@ -173,20 +198,7 @@ pub fn coverage(
     const catalog = try loadCatalog(arena);
     const m = try loadMap(arena);
 
-    // Telemetry: event types from healthy agents in the last 24 hours. An
-    // agent is healthy when it heartbeated in 15 minutes and has no sensor
-    // in a failed state.
-    const seen_rows = try conn.exec(arena,
-        \\SELECT DISTINCT te.event_type FROM telemetry_events te
-        \\JOIN agents ag ON ag.id = te.agent_id
-        \\WHERE te.tenant_id = $1::uuid AND te.received_at >= now() - interval '24 hours'
-        \\  AND ag.revoked_at IS NULL AND ag.last_heartbeat_at >= now() - interval '15 minutes'
-        \\  AND ($2::text IS NULL OR ag.operating_system = $2)
-        \\  AND NOT EXISTS (
-        \\    SELECT 1 FROM sensor_status ss WHERE ss.tenant_id = ag.tenant_id AND ss.agent_id = ag.id
-        \\      AND ss.state IN ('failed', 'missing', 'access_denied')
-        \\  )
-    , &.{ .{ .text = web.tenant_id }, if (platform) |p| .{ .text = p } else .{ .null = {} } });
+    const seen_rows = try seenEventTypes(arena, conn, web.tenant_id, platform);
     var seen: std.ArrayList([]const u8) = .empty;
     for (seen_rows) |r| if (r.cols[0]) |t| try seen.append(arena, t);
 
@@ -250,6 +262,9 @@ test "coverage map and catalog agree with the pinned release" {
     const event_types = [_][]const u8{
         "process_start",   "process_exit", "file_create",            "registry_set",  "network_connect", "dns_query",
         "user_logon",      "service_create", "powershell_script_block", "sensor_health", "agent_tamper",
+        "file_delete",     "image_load",     "remote_thread",           "process_access", "process_tamper",
+        "driver_load",     "wmi_event",      "log_cleared",             "sensor_change",  "code_integrity_block",
+        "audit_policy_change", "security_product_change",
     };
     for (m.entries) |e| {
         var found = false;
@@ -324,4 +339,45 @@ test "embedded attack files match rules/attack" {
         defer std.testing.allocator.free(text);
         try std.testing.expectEqualStrings(text, f.embedded);
     }
+}
+
+test "events from a stopped sensor do not count as telemetry" {
+    const url = std.testing.environ.getPosix("TAWNY_DATABASE_URL") orelse return;
+    if (url.len == 0) return;
+    const gpa = std.testing.allocator;
+    const conn = try pg.Conn.connect(gpa, std.testing.io, url);
+    defer {
+        conn.close();
+        gpa.destroy(conn);
+    }
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try conn.execSimple("BEGIN");
+    defer conn.execSimple("ROLLBACK") catch {};
+    const tenant = "00000000-0000-0000-0000-0000000c0901";
+    const agent = "00000000-0000-0000-0000-0000000c09a1";
+    try conn.execNoRows("INSERT INTO tenants (id, slug, name, created_at) VALUES ($1::uuid, $1, 'cov', now())", &.{.{ .text = tenant }});
+    try conn.execNoRows(
+        \\INSERT INTO agents (id, tenant_id, hostname, operating_system, os_version, agent_version, architecture, enrolled_at, status, last_heartbeat_at)
+        \\VALUES ($1::uuid, $2::uuid, 'cov-host', 'windows', 'test', '0', 'x64', now(), 'online', now())
+    , &.{ .{ .text = agent }, .{ .text = tenant } });
+    try conn.execNoRows(
+        \\INSERT INTO telemetry_events (received_at, tenant_id, agent_id, event_type, occurred_at, payload) VALUES
+        \\  (now(), $1::uuid, $2::uuid, 'process_access', now(), '{"channel":"Microsoft-Windows-Sysmon/Operational"}'),
+        \\  (now(), $1::uuid, $2::uuid, 'user_logon', now(), '{"channel":"Security"}'),
+        \\  (now(), $1::uuid, $2::uuid, 'package_inventory', now(), '{}')
+    , &.{ .{ .text = tenant }, .{ .text = agent } });
+    try std.testing.expectEqual(@as(usize, 3), (try seenEventTypes(arena, conn, tenant, "windows")).len);
+    try std.testing.expectEqual(@as(usize, 0), (try seenEventTypes(arena, conn, tenant, "linux")).len);
+
+    try conn.execNoRows(
+        \\INSERT INTO sensor_status (tenant_id, agent_id, sensor, state, state_since, continuous, updated_at) VALUES
+        \\  ($1::uuid, $2::uuid, 'Microsoft-Windows-Sysmon/Operational', 'stopped', now(), true, now()),
+        \\  ($1::uuid, $2::uuid, 'Security', 'running', now(), true, now()),
+        \\  ($1::uuid, $2::uuid, 'System', 'silent', now(), false, now())
+    , &.{ .{ .text = tenant }, .{ .text = agent } });
+    const rows = try seenEventTypes(arena, conn, tenant, null);
+    try std.testing.expectEqual(@as(usize, 2), rows.len);
+    for (rows) |r| try std.testing.expect(!std.mem.eql(u8, r.cols[0].?, "process_access"));
 }

@@ -1,0 +1,11 @@
+id: tawny-builtin:sysmon-reconfigured
+title: The Sysmon configuration changed
+description: Sysmon loaded a new configuration (Sysmon 16). Expected after a planned rollout. An empty configuration leaves Sysmon running and recording almost nothing.
+kind: atomic
+event_type: sensor_change
+level: medium
+tags:
+  - attack.defense-impairment
+  - attack.t1685
+where:
+  change.kind: 'configuration'

@@ -1,0 +1,11 @@
+id: tawny-builtin:defender-protection-off
+title: Microsoft Defender protection was switched off
+description: Real-time protection or scanning was disabled (Defender 5001, 5010 or 5012). Expected when another antivirus product takes over.
+kind: atomic
+event_type: security_product_change
+level: high
+tags:
+  - attack.defense-impairment
+  - attack.t1685
+where:
+  product.protection_reduced: 'true'

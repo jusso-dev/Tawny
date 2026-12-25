@@ -410,3 +410,27 @@ test "sha256 hex length" {
     defer allocator.free(h);
     try std.testing.expectEqual(@as(usize, 64), h.len);
 }
+
+/// Top-level `sensor` of a telemetry payload: which source saw the event
+/// (schemas/events/sensors.json). It sits in the payload because the device
+/// signature covers the payload and not the batch envelope. Caller frees.
+pub fn payloadSensor(allocator: std.mem.Allocator, payload: []const u8) !?[]u8 {
+    var parsed = std.json.parseFromSlice(struct { sensor: ?[]const u8 = null }, allocator, payload, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    defer parsed.deinit();
+    const s = parsed.value.sensor orelse return null;
+    if (s.len == 0 or s.len > 64) return null;
+    return try allocator.dupe(u8, s);
+}
+
+test "payload sensor is read from the signed payload" {
+    const a = std.testing.allocator;
+    const s = (try payloadSensor(a, "{\"sensor\":\"sysmon\",\"process\":{\"pid\":1}}")).?;
+    defer a.free(s);
+    try std.testing.expectEqualStrings("sysmon", s);
+    try std.testing.expect(try payloadSensor(a, "{\"process\":{}}") == null);
+    try std.testing.expect(try payloadSensor(a, "{\"sensor\":7}") == null);
+    try std.testing.expect(try payloadSensor(a, "not json") == null);
+}

@@ -150,6 +150,14 @@ fn eventTypeNumber(kind: []const u8) ?u8 {
         "agent_tamper",
         "agent_silent",
         "sensor_silent",
+        "driver_load",
+        "process_tamper",
+        "code_integrity_block",
+        "log_cleared",
+        "audit_policy_change",
+        "security_product_change",
+        "sensor_change",
+        "wmi_event",
     };
     for (names, 0..) |name, i| if (std.mem.eql(u8, name, kind)) return @intCast(i);
     return null;
@@ -165,6 +173,8 @@ test "event type numbers are stable and cover the Windows event log types" {
     try std.testing.expectEqual(@as(?u8, 32), eventTypeNumber("yara_match"));
     try std.testing.expectEqual(@as(?u8, 33), eventTypeNumber("agent_tamper"));
     try std.testing.expectEqual(@as(?u8, 35), eventTypeNumber("sensor_silent"));
+    try std.testing.expectEqual(@as(?u8, 36), eventTypeNumber("driver_load"));
+    try std.testing.expectEqual(@as(?u8, 43), eventTypeNumber("wmi_event"));
     try std.testing.expectEqual(@as(?u8, null), eventTypeNumber("not_a_type"));
 }
 

@@ -1,0 +1,24 @@
+id: tawny-builtin:system-recovery-disabled
+title: System recovery was disabled or backups deleted
+description: Shadow copies, the backup catalogue or Windows recovery were removed or switched off. Ransomware does this just before it encrypts.
+kind: atomic
+event_type: process_start
+level: high
+tags:
+  - attack.impact
+  - attack.t1490
+where:
+  - Image|endswith: '\vssadmin.exe'
+    CommandLine|contains|all: ['delete', 'shadows']
+  - Image|endswith: '\vssadmin.exe'
+    CommandLine|contains|all: ['resize', 'shadowstorage']
+  - Image|endswith: '\wmic.exe'
+    CommandLine|contains|all: ['shadowcopy', 'delete']
+  - Image|endswith: '\wbadmin.exe'
+    CommandLine|contains|all: ['delete', 'catalog']
+  - Image|endswith: '\wbadmin.exe'
+    CommandLine|contains|all: ['delete', 'systemstatebackup']
+  - Image|endswith: '\bcdedit.exe'
+    CommandLine|contains|all: ['recoveryenabled', 'no']
+  - Image|endswith: '\bcdedit.exe'
+    CommandLine|contains|all: ['bootstatuspolicy', 'ignoreallfailures']

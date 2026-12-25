@@ -1,0 +1,19 @@
+id: tawny-builtin:untrusted-driver-loaded
+title: A driver without a valid signature was loaded
+description: A kernel driver that is unsigned, has an expired or revoked signature, or sits in a user folder was loaded (Sysmon 6). Attackers bring a vulnerable signed driver to switch security tools off.
+kind: atomic
+event_type: driver_load
+level: high
+tags:
+  - attack.privilege-escalation
+  - attack.t1068
+where:
+  - Signed: 'false'
+  - SignatureStatus:
+      - 'Expired'
+      - 'Revoked'
+      - 'Invalid'
+  - ImageLoaded|contains:
+      - '\Users\'
+      - '\AppData\'
+      - '\Temp\'

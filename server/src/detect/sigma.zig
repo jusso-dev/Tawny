@@ -29,6 +29,8 @@ pub const Logsource = struct {
     event_type: ?[]const u8 = null,
     event_ids: []const yaml.Entry = &.{},
     keyword_fields: []const []const u8 = &.{},
+    /// Field names with another meaning under this logsource.
+    fields: []const yaml.Entry = &.{},
 };
 
 pub const FieldMap = struct {
@@ -65,6 +67,11 @@ pub const FieldMap = struct {
                 for (kf.list, 0..) |n, i| names[i] = n.str() orelse return error.BadFieldMap;
                 l.keyword_fields = names;
             }
+            if (item.get("fields")) |f| {
+                if (f != .map) return error.BadFieldMap;
+                for (f.map) |e| _ = targetOf(e.value) orelse return error.BadFieldMap;
+                l.fields = f.map;
+            }
             if (l.event_type == null and l.event_ids.len == 0) return error.BadFieldMap;
             try out.append(arena, l);
         }
@@ -73,15 +80,29 @@ pub const FieldMap = struct {
     }
 
     pub fn lookup(self: FieldMap, name: []const u8) ?Target {
-        for (self.fields) |e| {
-            if (std.mem.eql(u8, e.key, name)) return targetOf(e.value);
-        }
-        for (self.fields) |e| {
-            if (std.ascii.eqlIgnoreCase(e.key, name)) return targetOf(e.value);
+        return find(self.fields, name);
+    }
+
+    /// The logsource whose rules run on `event_type`, for Tawny rules, which
+    /// name the event type and not a logsource.
+    pub fn forEventType(self: *const FieldMap, event_type: []const u8) ?*const Logsource {
+        for (self.logsources) |*l| {
+            const t = l.event_type orelse continue;
+            if (l.fields.len > 0 and std.mem.eql(u8, t, event_type)) return l;
         }
         return null;
     }
 };
+
+fn find(entries: []const yaml.Entry, name: []const u8) ?Target {
+    for (entries) |e| {
+        if (std.mem.eql(u8, e.key, name)) return targetOf(e.value);
+    }
+    for (entries) |e| {
+        if (std.ascii.eqlIgnoreCase(e.key, name)) return targetOf(e.value);
+    }
+    return null;
+}
 
 fn targetOf(v: yaml.Node) ?Target {
     switch (v) {
@@ -343,9 +364,10 @@ pub const SelectionResult = union(enum) {
 
 /// Compile one Sigma-style selection (a field map, or a list of field maps
 /// meaning any of them) for Tawny sequence and threshold rules. Field names
-/// may be Sigma names from the field map or Tawny dotted paths.
-pub fn compileSelection(arena: std.mem.Allocator, map: *const FieldMap, node: yaml.Node) error{OutOfMemory}!SelectionResult {
-    var c: Ctx = .{ .arena = arena, .map = map };
+/// may be Sigma names from the field map or Tawny dotted paths. `event_type`
+/// picks the logsource whose own field names apply.
+pub fn compileSelection(arena: std.mem.Allocator, map: *const FieldMap, event_type: []const u8, node: yaml.Node) error{OutOfMemory}!SelectionResult {
+    var c: Ctx = .{ .arena = arena, .map = map, .logsource = map.forEventType(event_type) };
     const out = searchIdent(&c, "where", node) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Rejected => return .{ .rejected = c.reason },
@@ -523,6 +545,10 @@ fn fieldPred(c: *Ctx, key: []const u8, value: yaml.Node) Error!ast.Node {
 }
 
 fn resolveField(c: *Ctx, field: []const u8) Error!Target {
+    if (c.logsource) |ls| if (find(ls.fields, field)) |t| {
+        c.only_legacy_paths = false;
+        return t;
+    };
     if (c.map.lookup(field)) |t| {
         c.only_legacy_paths = false;
         return t;
@@ -1116,7 +1142,7 @@ test "unsupported constructs reject the whole rule with a reason" {
         },
         .{ .kind = "unmapped logsource", .yaml =
         \\title: x
-        \\logsource: {product: windows, category: driver_load}
+        \\logsource: {product: windows, category: pipe_created}
         \\detection:
         \\  selection:
         \\    ImageLoaded|endswith: '.sys'
@@ -1186,4 +1212,48 @@ test "keyword list matches the logsource keyword field only" {
     try testing.expect(try evalJson(arena, out.expr, "{\"script_block\":{\"text\":\"x; invoke-mimikatz -dump\"}}"));
     try testing.expect(try evalJson(arena, out.expr, "{\"script_block\":{\"text\":\"run sekurlsa::logonpasswords\"}}"));
     try testing.expect(!try evalJson(arena, out.expr, "{\"script_block\":{\"text\":\"benign\"},\"note\":\"Invoke-Mimikatz\"}"));
+}
+
+test "logsource fields win over the shared names" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const map = try arena.create(FieldMap);
+    map.* = try FieldMap.load(arena);
+    // A driver's hash is the file's, not the loading process's.
+    const drv = try compile(arena, map,
+        \\title: vulnerable driver
+        \\logsource: {product: windows, category: driver_load}
+        \\detection:
+        \\  selection:
+        \\    Hashes|contains: 'SHA256=01AA278B07B58DC46C84BD0B1B5C8E9EE4E62EA0BF7A695862444AF32E87F1FD'
+        \\  condition: selection
+    );
+    try std.testing.expectEqualStrings("driver_load", drv.event_type.?);
+    const payload = "{\"file\":{\"hashes\":{\"sha256\":\"01aa278b07b58dc46c84bd0b1b5c8e9ee4e62ea0bf7a695862444af32e87f1fd\"}}}";
+    try std.testing.expect(try evalJson(arena, drv.expr, payload));
+    // LSASS access rules used to be refused: TargetImage had no mapping.
+    const lsass = try compile(arena, map,
+        \\title: lsass access
+        \\logsource: {product: windows, category: process_access}
+        \\detection:
+        \\  selection:
+        \\    TargetImage|endswith: '\\lsass.exe'
+        \\    GrantedAccess: '0x1010'
+        \\  filter:
+        \\    SourceImage|endswith: '\\MsMpEng.exe'
+        \\  condition: selection and not filter
+    );
+    try std.testing.expect(lsass.status != .rejected);
+    try std.testing.expect(try evalJson(arena, lsass.expr, "{\"process\":{\"image\":\"C:\\\\t\\\\inject.exe\"},\"target\":{\"image\":\"C:\\\\Windows\\\\system32\\\\lsass.exe\"},\"granted_access\":\"0x1010\"}"));
+    try std.testing.expect(!try evalJson(arena, lsass.expr, "{\"process\":{\"image\":\"C:\\\\d\\\\MsMpEng.exe\"},\"target\":{\"image\":\"C:\\\\Windows\\\\system32\\\\lsass.exe\"},\"granted_access\":\"0x1010\"}"));
+    // EventType is the WMI kind here and the registry operation elsewhere.
+    const wmi = try compile(arena, map,
+        \\title: wmi consumer
+        \\logsource: {product: windows, category: wmi_event}
+        \\detection:
+        \\  selection: {EventType: WmiConsumerEvent, Type: 'Command Line'}
+        \\  condition: selection
+    );
+    try std.testing.expect(try evalJson(arena, wmi.expr, "{\"wmi\":{\"kind\":\"WmiConsumerEvent\",\"type\":\"Command Line\"}}"));
 }
