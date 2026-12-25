@@ -162,7 +162,8 @@ pub fn importSigma(
         try util.respondJson(request, .forbidden, "{\"error\":\"csrf\"}");
         return;
     }
-    const body = try util.readBody(allocator, request, 256 * 1024);
+    // SigmaHQ's vulnerable driver rule is about 300 KB of hashes.
+    const body = try util.readBody(allocator, request, 1024 * 1024);
     defer allocator.free(body);
     const Req = struct { rule_yaml: []const u8, is_enabled: ?bool = true };
     var parsed = std.json.parseFromSlice(Req, allocator, body, .{ .ignore_unknown_fields = true }) catch {

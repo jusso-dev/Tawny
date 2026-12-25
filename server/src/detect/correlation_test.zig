@@ -187,6 +187,33 @@ test "builtin: more than 20 failed logons from one IP in 5 minutes" {
     try conn.execSimple("ROLLBACK");
 }
 
+fn deletedFile(buf: []u8, entity: []const u8, n: usize, ext: []const u8) []const u8 {
+    return std.fmt.bufPrint(buf,
+        \\{{"sensor":"sysmon","event_id":26,"process":{{"entity_id":"{s}","pid":77}},"file":{{"path":"C:\\\\s\\\\f{d}.{s}","name":"f{d}.{s}","extension":"{s}"}}}}
+    , .{ entity, n, ext, n, ext, ext }) catch unreachable;
+}
+
+test "builtin: one process deletes 200 documents in a minute" {
+    const conn = (try connect()) orelse return;
+    defer close(conn);
+    try conn.execSimple("BEGIN");
+    errdefer conn.execSimple("ROLLBACK") catch {};
+    var f = try setup(conn, "00000000-0000-0000-0000-0000000c0008", "00000000-0000-0000-0000-0000000c00a8");
+    defer f.cache.deinit();
+    const rule = "tawny-builtin:mass-document-deletion";
+    var tb: [32]u8 = undefined;
+    var pb: [320]u8 = undefined;
+    // Near misses: 199 documents, then other files, then another process.
+    for (0..199) |i| testing.allocator.free(try f.evt("file_delete", at(&tb, 0, @intCast(i / 5)), deletedFile(&pb, "aaaaaaaaaaaaaaaaaaaaaaaaaa", i, "docx")));
+    for (0..5) |i| testing.allocator.free(try f.evt("file_delete", at(&tb, 0, 40), deletedFile(&pb, "aaaaaaaaaaaaaaaaaaaaaaaaaa", i, "tmp")));
+    testing.allocator.free(try f.evt("file_delete", at(&tb, 0, 41), deletedFile(&pb, "bbbbbbbbbbbbbbbbbbbbbbbbbb", 1, "pdf")));
+    try testing.expectEqual(@as(usize, 0), try f.alerts(rule));
+    // Hit: the 200th from the same process.
+    testing.allocator.free(try f.evt("file_delete", at(&tb, 0, 42), deletedFile(&pb, "aaaaaaaaaaaaaaaaaaaaaaaaaa", 200, "xlsx")));
+    try testing.expectEqual(@as(usize, 1), try f.alerts(rule));
+    try conn.execSimple("ROLLBACK");
+}
+
 test "builtin: office starts a shell, and a new service in a user folder" {
     const conn = (try connect()) orelse return;
     defer close(conn);

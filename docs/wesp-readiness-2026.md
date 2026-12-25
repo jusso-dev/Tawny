@@ -36,9 +36,9 @@ This table is for a host with Sysmon. The last column is what is left without it
 | --- | --- | --- | --- | --- |
 | Ransomware | T1486, T1490 | Shadow copies, backups or recovery removed. One process deleting 200 or more documents in a minute. | Partial: encryption in place, without deletion, is not seen. | Recovery rule, with process auditing |
 | Fileless malware | T1059.001, T1546.003 | Encoded PowerShell followed by a connection. WMI consumers that run commands. PowerShell script blocks are collected for hunting. | Partial: no memory scanning. | PowerShell script blocks only |
-| Process injection | T1055, T1055.012 | Threads started in other processes. A process whose image was replaced. | Partial: injection without a new thread is not seen. | None |
+| Process injection | T1055, T1055.012 | Threads started in other processes. A process whose image was replaced. | Partial: no rule for injection that starts no new thread. | None |
 | Credential theft | T1003.001 | A process opening LSASS with memory read rights. | Partial: theft from the SAM or NTDS files relies on imported Sigma rules. | None |
-| Vulnerable drivers (BYOVD) | T1068 | Drivers that are unsigned, expired, revoked or in user folders. Drivers that Windows refused to load. | Partial: a validly signed vulnerable driver needs a hash rule, which you can now import from Sigma. | Refused drivers only |
+| Vulnerable drivers (BYOVD) | T1068 | Drivers that are unsigned, expired, revoked or in user folders. Drivers that Windows refused to load. | Partial: a validly signed vulnerable driver needs a hash rule. The SigmaHQ "Vulnerable Driver Load" rule now imports, but you have to add it. | Refused drivers only |
 | Disabling or tampering with the EDR | T1685 | Agent stopped or silent, files changed, Sysmon stopped or reconfigured, Defender switched off, logs cleared, auditing switched off, WESP test access granted. | Ready | All except the Sysmon and WESP test access rules |
 | Boot-time threats | T1542.003 | `bcdedit` turning on test signing, turning off integrity checks or forcing safe mode. | Gap: no view of what loads before the agent, and no bootkit detection. | Same, with process auditing |
 
@@ -94,7 +94,7 @@ Faults found and fixed:
 - Sysmon on ARM64 has a different service name, so tamper detection never saw it stop.
 - The bundled Sysmon configuration recorded driver loads, process tampering and WMI activity, but the agent did not collect them.
 - ATT&CK coverage counted telemetry from stopped sensors.
-- Sigma rules on LSASS access, injection and image loads were refused on import, because their fields had no mapping. Rules on `Product` and `FileVersion` were accepted but could never match.
+- Sigma rules on LSASS access, injection and image loads were refused on import, because their fields had no mapping. The SigmaHQ vulnerable driver rule was also too large to import. Rules on `Product` and `FileVersion` were accepted but could never match.
 - Nothing showed when a Windows host had neither Sysmon nor process auditing, and so recorded no process starts.
 - The OS version was fixed at enrolment and had no update level, so WESP eligibility could not be worked out. The agents table did not show the version, although the plan said it did.
 

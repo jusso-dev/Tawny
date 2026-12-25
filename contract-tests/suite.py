@@ -2285,6 +2285,28 @@ class RoleAndIncidentContractTests(unittest.TestCase):
             if isinstance(rule, dict) and rule.get("id"):
                 call("DELETE", f"/api/alert-rules/{rule['id']}", {})
 
+    def test_large_driver_hash_rule_imports_and_matches(self) -> None:
+        # The shape and size of SigmaHQ's vulnerable driver rule.
+        name = uniq("drivers")
+        hashes = [hashlib.sha256(f"{name}{i}".encode()).hexdigest() for i in range(3600)]
+        listed = "".join(f"            - 'SHA256={h}'\n" for h in hashes)
+        rule_yaml = (f"title: {name}\nid: {uuid.uuid4()}\nlogsource:\n    product: windows\n    category: driver_load\n"
+                     f"detection:\n    selection:\n        Hashes|contains:\n{listed}    condition: selection\nlevel: high\n")
+        self.assertGreater(len(rule_yaml), 300_000)
+        code, rule, raw = call("POST", "/api/alert-rules/sigma", {"rule_yaml": rule_yaml, "is_enabled": True})
+        self.assertIn(code, (200, 201), raw[:400])
+        try:
+            def load(digest: str) -> dict:
+                return event("driver_load", {"sensor": "sysmon", "file": {
+                    "path": "C:\\Windows\\System32\\drivers\\x.sys", "hashes": {"sha256": digest},
+                    "signature": {"signed": True, "status": "Valid"}}})
+            code, _b, raw = post_events(windows_agent(), [load("0" * 64), load(hashes[-1])])
+            self.assertEqual(code, 202, raw[:300])
+            wait_alerts(lambda row: row.get("rule_name") == name, 1)
+        finally:
+            if isinstance(rule, dict) and rule.get("id"):
+                call("DELETE", f"/api/alert-rules/{rule['id']}", {})
+
     def test_zz_entra_sign_in_with_mock_provider(self) -> None:
         if os.environ.get("TAWNY_OIDC_ALLOW_LOOPBACK", "") not in ("1", "true"):
             self.skipTest("TAWNY_OIDC_ALLOW_LOOPBACK is off on the server")
