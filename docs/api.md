@@ -33,8 +33,8 @@ Per route:
 | `POST /api/auth/login`, `GET /api/auth/methods`, `GET /api/auth/github/start`, `GET /api/auth/github/callback`, `GET /api/auth/oidc/start`, `GET /api/auth/oidc/callback`, `POST /api/agents/enroll` | public |
 | `POST /api/agents/heartbeat`, `POST /api/agents/events`, `POST /api/agents/actions/{id}/result`, `POST /api/agent/yara-rules`, `POST /api/agent/update-check` | agent JWT |
 | `POST /api/auth/logout`, `GET /api/auth/session`, `POST /api/auth/password` | read |
-| `GET /api/agents`, `GET /api/agents/{id}`, `GET /api/agents/{id}/events`, `GET /api/agents/{id}/events/stream`, `GET /api/agents/{id}/process-tree`, `GET /api/agents/{id}/actions`, `GET /api/agents/{id}/actions/{actionId}` | read |
-| `GET /api/alerts`, `GET /api/alerts/{id}`, `GET /api/incidents`, `GET /api/incidents/{id}`, `GET /api/attack/coverage` | read |
+| `GET /api/agents`, `GET /api/agents/{id}`, `GET /api/agents/{id}/events`, `GET /api/agents/{id}/events/stream`, `GET /api/agents/{id}/process-tree`, `GET /api/agents/{id}/sensors`, `GET /api/agents/{id}/actions`, `GET /api/agents/{id}/actions/{actionId}` | read |
+| `GET /api/alerts`, `GET /api/alerts/{id}`, `GET /api/incidents`, `GET /api/incidents/{id}`, `GET /api/attack/coverage`, `GET /api/fleet/wesp`, `GET /api/alert-rules/sensor-fit` | read |
 | `GET /api/alert-rules`, `GET /api/hunts`, `GET /api/hunts/{id}`, `GET /api/hunts/{id}/runs`, `GET /api/threat-intel-feeds`, `GET /api/suppression-rules`, `POST /api/threat-intel/lookup` | read |
 | `GET /api/api-tokens`, `GET /api/audit-logs`, `GET /api/releases/latest`, `GET /api/yara/rule-key`, `GET /api/ai/config`, `GET /api/ai/findings[/{id}]`, `GET /api/ai/investigations[/{id}]`, `GET /api/ai/metrics` | read |
 | `POST /api/alerts/{id}/acknowledge`, `POST /api/alerts/{id}/resolve`, `POST /api/incidents/{id}/assign`, `POST /api/incidents/{id}/status` | triage |
@@ -76,10 +76,11 @@ Auth: enrollment token (no JWT yet).
 }
 ```
 
-`os_version` is the endpoint's real OS version: Windows `major.minor.build`
-from `RtlGetVersion` (build ≥ 22000 is Windows 11), the macOS product
+`os_version` is the endpoint's real OS version: Windows
+`major.minor.build.revision` (e.g. `10.0.26200.9818`; build 22000 or later is
+Windows 11, and older agents leave out the revision), the macOS product
 version (e.g. `15.7.1`), or the Linux kernel release. It is `unknown` only
-when the platform query fails.
+when the platform query fails. `agent_health` updates it on every heartbeat.
 
 Response `200`:
 
@@ -151,7 +152,8 @@ of type `agent_silent` or `sensor_silent` with confidence `server_observed`.
   `check` is `unexpected_stop`, `binary_changed`, `config_changed`,
   `identity_changed`, `sysmon_stopped` or `defender_exclusion`.
 - `sensor_health` (per Windows channel) and `agent_health.sensors`
-  (`[{name, status, last_event_age_seconds}]`) update per-sensor status. A
+  (`[{name, status, last_event_age_seconds, source, events_dropped}]`, every
+  Windows channel on Windows) update per-sensor status. A
   sensor that was running and then reports stopped, failed, missing or
   access denied raises `Sensor silent`. For the continuous sensors (Sysmon and
   Security) the agent's own 15 minute `silent` state does too, and so does the
@@ -160,6 +162,11 @@ of type `agent_silent` or `sensor_silent` with confidence `server_observed`.
 - `agent_health` also carries `key_protection` (`keychain`, `dpapi`, `tpm` or
   `file`) and `update` (`{state, version, ring, bucket, reason}`), stored on
   the agent row as `key_protection`, `update_state` and `update_version`.
+- `agent_health.platform` is `{os_version, product_type, wesp_runtime,
+  process_auditing, process_command_lines}`. All but the first are Windows only:
+  `workstation`, `domain_controller` or `server`; whether `espclient.dll` and
+  `wesp.sys` are on disk; whether the audit policy records process starts; and
+  whether those include command lines. They replace the values from enrolment.
 
 ### POST `/api/agent/update-check`
 
@@ -298,8 +305,10 @@ tawny-batch-v2
 
 `agent_id` is the authenticated agent. `boot_id` is signed because it feeds
 every entity id; `sensor_version` so a version claim can't be changed in
-transit; `v` because it picks the payload schema. `mono`, `priority` and
-`sensor` are not signed because the server neither stores nor acts on them.
+transit; `v` because it picks the payload schema. `mono`, `priority` and the
+envelope's `sensor` are not signed because the server neither stores nor acts
+on them. The sensor that saw an event is `sensor` inside the payload, which is
+signed. `schemas/events/sensors.json` lists the ids and the fields each fills.
 Schema 1 batches still verify against `tawny-batch-v1`
 (`<client_event_id>|<sequence>|<type>|<occurred_at>|<sha256 of payload>`).
 With `TAWNY_REQUIRE_SIGNED_BATCHES` on (the default), an agent with no key
@@ -314,19 +323,19 @@ Current agent event types:
 | `user_session` | Windows uses WTS sessions; macOS uses `utmpx`. Payload shape is `{ "source": "...", "sessions": [...] }`. |
 | `system_info` | Hostname, platform, OS/kernel version, architecture, CPU, and memory facts. Emitted at startup and hourly. |
 | `file_integrity` | `{ "path": "...", "old_sha256": "...", "new_sha256": "...", "size_bytes": 123, "exists": true }` on hash or existence changes for configured `fim_paths`. |
-| `process_start` (Linux, macOS) | `process{entity_id,pid,start_time,name,image,command_line,user{uid},hashes{sha256}}`, `parent{entity_id,pid}` from the 5 s launch diff. Older agents sent this as `process_launch` with a flat payload (`pid`, `ppid`, `start_time_unix`, ...), which the server still accepts. |
+| `process_start` (Linux, macOS) | `sensor`, `process{entity_id,pid,start_time,name,image,command_line,user{uid},hashes{sha256}}`, `parent{entity_id,pid}` from the 5 s launch diff. Older agents sent this as `process_launch` with a flat payload (`pid`, `ppid`, `start_time_unix`, ...), which the server still accepts. |
 | `process_exit` (Linux, macOS) | `process{entity_id,pid}`, `end_time` (when the diff noticed, up to one interval late). |
-| `agent_health` | `sensor_version`, `buffer_depth`, `uptime_seconds`, `next_sequence`, `boot_id`, once per heartbeat. |
+| `agent_health` | `sensor_version`, `buffer_depth`, `uptime_seconds`, `next_sequence`, `boot_id`, `sensors[]`, `platform{}`, once per heartbeat. |
 
 Windows event log types. Every payload carries `sensor` (`sysmon`, `security`,
-`system`, `powershell`), `channel`, `event_id`, `record_id`, `ts` (event time,
+`system`, `powershell`, `defender`, `code_integrity`), `channel`, `event_id`, `record_id`, `ts` (event time,
 ISO 8601 UTC) and `rule_name` when Sysmon matched a named rule. Field names
 follow `docs/architecture/target-edr.md` section 2.2. Fields the event did not
 carry (or carried as `-`) are left out.
 
 | Type | Source | Payload |
 | --- | --- | --- |
-| `process_start` | Sysmon 1; Security 4688 when Sysmon is missing | `process{guid,pid,image,name,command_line,cwd,start_time,user{name,domain},session_id,integrity_level,logon_id,hashes{sha256,sha1,md5,imphash}}`, `parent{guid,pid,image,name,command_line,user}`. 4688 gives `pid`, `image`, `command_line`, `user{name,domain,sid}`, `integrity_level`, `elevation_type`, `elevated` and `parent{pid,image}`. |
+| `process_start` | Sysmon 1; Security 4688 while Sysmon is missing, stopped or silent | `process{guid,pid,image,name,command_line,cwd,start_time,user{name,domain},session_id,integrity_level,logon_id,original_file_name,company,description,product,file_version,hashes{sha256,sha1,md5,imphash}}`, `parent{guid,pid,image,name,command_line,user}`. 4688 gives `pid`, `image`, `command_line`, `user{name,domain,sid}`, `integrity_level`, `elevation_type`, `elevated` and `parent{pid,image}`. |
 | `process_exit` | Sysmon 5 | `process{guid,pid,image,name,user}` |
 | `network_connect` | Sysmon 3 | `process{...}`, `network{protocol,direction,src_ip,src_port,src_hostname,dst_ip,dst_port,dst_hostname,dst_port_name,ipv6}` |
 | `dns_query` | Sysmon 22 | `process{...}`, `dns{query,status,answers[]}`, plus top-level `qname` (same as `dns.query`) for existing DNS rules |
@@ -338,12 +347,20 @@ carry (or carried as `-`) are left out.
 | `image_load` | Sysmon 7 | `process{...}`, `file{path,name,extension,hashes,signature{signed,status,signer}}` |
 | `remote_thread` | Sysmon 8 | `process{...}` (source), `target{guid,pid,image,name,user}`, `thread{id,start_address,start_module,start_function}` |
 | `process_access` | Sysmon 10 | `process{...}` (source), `target{...}`, `granted_access`, `call_trace` |
+| `process_tamper` | Sysmon 25 | `process{...}`, `tamper{type}` |
+| `driver_load` | Sysmon 6 | `file{path,name,extension,hashes,signature{signed,status,signer}}` |
+| `wmi_event` | Sysmon 19, 20, 21 | `user{name,domain}`, `wmi{kind,operation,namespace,name,query,type,destination,consumer,filter}` |
+| `sensor_change` | Sysmon 4, 16 | `change{kind,...}`: `service_state` with `state`, `version`, `schema_version`, or `configuration` with `configuration`, `configuration_hash` |
+| `code_integrity_block` | Code Integrity 3023, 3077 | `file{path,name,extension,original_file_name,hashes}`, `process{image,name}`, `block{driver,policy,status}` |
+| `log_cleared` | Security 1102, System 104 | `user{...}`, `log{name,backup_path}` |
+| `audit_policy_change` | Security 4719 | `user{...}`, `audit{subcategory_guid,subcategory,success_removed,failure_removed}`. `subcategory` is named for the ones Tawny relies on: `process_creation`, `logon`, `special_logon`. |
+| `security_product_change` | Defender 5001, 5010, 5012, 5013 | `product{name,version,change,protection_reduced,detail}` |
 | `user_logon` | Security 4624 | `user{name,domain,sid}`, `subject{...}`, `logon{id,type,type_name,process,auth_package,workstation,elevated}`, `network{src_ip,src_port}`, `process{pid,image,name}` |
 | `user_logon_failed` | Security 4625 | `user{...}`, `logon{type,type_name,process,auth_package,workstation,status,sub_status,failure_reason}`, `network{...}`, `process{...}` |
 | `special_privileges` | Security 4672 | `user{...}`, `logon{id}`, `privileges[]` |
 | `service_create` | System 7045 | `service{name,image_path,type,start_type,account}`, `user{sid}` |
 | `powershell_script_block` | PowerShell 4104 | `script_block{id,text,path,parts_total,parts_received,complete,truncated}`, `process{pid}`, `user{sid}`. Parts are joined by `ScriptBlockId`; `text` is capped at 64 KiB. |
-| `sensor_health` | agent | `{ "sensor": "windows_eventlog", "channel", "state": "ok" \| "missing" \| "access_denied" \| "silent" \| "failed", "previous_state", "status": "ok" \| "degraded", "sysmon_present", "process_start_source", "win32_error", "channels": {...}, "counters": {...} }`, sent when a channel's state changes. |
+| `sensor_health` | agent | `{ "sensor": "windows_eventlog", "channel", "state": "ok" \| "missing" \| "access_denied" \| "silent" \| "stopped" \| "failed", "previous_state", "status": "ok" \| "degraded", "sysmon_present", "process_start_source", "win32_error", "channels": {...}, "counters": {...} }`, sent when a channel's state changes. |
 
 ## Dashboard endpoints
 
@@ -351,11 +368,35 @@ carry (or carried as `-`) are left out.
 
 Auth: web user or `twny_` API token. Returns the agent list (id, hostname,
 operating_system, os_version, agent_version, architecture, status,
-last_heartbeat_at, enrolled_at, public_ip, tags).
+last_heartbeat_at, enrolled_at, public_ip, tags, os_product_type, process_auditing, process_command_lines, wesp).
+`wesp` is `{state, reason}`; the states are under `GET /api/fleet/wesp`.
 
 ### GET `/api/agents/{id}`
 
 Auth: web user or `twny_` API token. Single agent, same shape.
+
+### GET `/api/agents/{id}/sensors`
+
+One row per sensor the agent has reported: `sensor`, `source` (the `sensor` id
+on its events), `state` (`running`, `silent`, `stopped` or `unknown`),
+`reported_state` (the agent's own word, such as `missing` or `access_denied`),
+`continuous` (silence is a fault for this sensor), `state_since`,
+`last_event_at`, `events_dropped` since the agent started, `updated_at` and
+`open_alert_id`.
+
+### GET `/api/fleet/wesp`
+
+Which Windows agents could run a client of the Windows endpoint security
+platform. This is about the operating system. Tawny has no WESP sensor, so
+`tawny_sensor` is `planned`.
+
+- `states` counts agents: `capable`, `update_required` (right release, older
+  update), `upgrade_required` (older Windows 11), `not_supported` (Windows 10,
+  Windows Server) and `unknown`. `minimum_builds` lists Microsoft's floors.
+- `process_sensors` counts where online agents get process starts: `sysmon`,
+  `security` (the fallback, when process auditing is on), `none` or `unknown`.
+  Other agents are in `not_online`.
+- `agents` has the same for each agent, with `reason` in words.
 
 ### GET `/api/agents/{id}/process-tree?entity_id=...`
 
@@ -519,7 +560,7 @@ When the Tawny-SOC sink is on (`TAWNY_SOC_ENABLED`, `TAWNY_SOC_ENDPOINT_URL`, `T
 
 ATT&CK Enterprise 20.1 techniques (from `rules/attack/techniques.json`) by tactic, each with three states worked out separately:
 
-- `telemetry.available`: an agent on the platform that heartbeated in the last 15 minutes, with no sensor failed, missing or denied, sent one of the technique's event types (from `rules/attack/coverage.yaml`) in the last 24 hours. `sources` names them; `expected` lists what the map wants.
+- `telemetry.available`: an agent on the platform that heartbeated in the last 15 minutes sent one of the technique's event types (from `rules/attack/coverage.yaml`) in the last 24 hours. Events from a sensor that has since stopped do not count. `sources` names them; `expected` lists what the map wants.
 - `detection.available`: an enabled rule lists the exact technique id. `rules` names them. A rule on `T1059` does not count for `T1059.001`.
 - `response.available`: an action listed for the technique runs on the platform. `actions` names them.
 
@@ -528,6 +569,22 @@ None is read from another: a rule with no telemetry shows detection without tele
 ### GET `/api/alerts/{id}`
 
 Single alert, same shape as the list. Web user or `twny_` API token.
+
+### GET `/api/alert-rules/sensor-fit?platform=windows|linux|macos`
+
+Which rules work on which kind of host. The default platform is `windows`, with
+the profiles `windows_sysmon`, `windows_eventlog` (no Sysmon) and
+`windows_wesp` (`planned`). For each rule and profile, `fit` is:
+
+- `full`: every field the rule reads is filled.
+- `partial`: it can fire, but the fields in `missing` are not filled. When
+  `exclusions_lost` is true, one of them is in an exclusion, so expect more
+  false alarms.
+- `blind`: it can never fire.
+
+`profiles` adds up the enabled rules, and counts threat-intel indicators apart
+as `can_match` and `cannot_match`. `unassessed` counts package rules and rules
+on event types the catalogue does not know.
 
 ### GET `/api/alert-rules`, POST `/api/alert-rules/sigma`, POST `/api/alert-rules/yara`
 

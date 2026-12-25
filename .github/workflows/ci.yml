@@ -371,6 +371,53 @@ jobs:
           if ((Select-Events $third "powershell_script_block" $m2).Count -eq 0) { throw "event after restart was lost: $m2" }
           if ((Select-Events $third "powershell_script_block" $m1).Count -ne 0) { throw "restart replayed $m1" }
           Write-Host "event log telemetry and bookmarks OK"
+      # Host facts for the WESP eligibility view, and events the fixtures only
+      # imitate: a cleared log (System 104) and an audit policy change
+      # (Security 4719). The runner is Windows Server, so WESP is not there.
+      - name: prove Windows platform facts, log cleared and audit policy events
+        if: matrix.name == 'windows-x64'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $agent = Join-Path $PWD "zig-out\bin\tawny-agent.exe"
+          $line = (& $agent --platform-info 2>&1 | Out-String).Trim()
+          Write-Host $line
+          $facts = ($line -replace '^PLATFORM\s+', '') | ConvertFrom-Json
+          $ubr = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion").UBR
+          $want = "10.0.$([Environment]::OSVersion.Version.Build).$ubr"
+          if ($facts.os_version -ne $want) { throw "os_version $($facts.os_version), expected $want" }
+          if ($facts.product_type -notin @("server", "domain_controller")) { throw "product_type $($facts.product_type) on a server runner" }
+          $files = (Test-Path "$env:SystemRoot\System32\espclient.dll") -and (Test-Path "$env:SystemRoot\System32\drivers\wesp.sys")
+          if ($facts.wesp_runtime -ne $files) { throw "wesp_runtime $($facts.wesp_runtime), files present: $files" }
+
+          auditpol /set /subcategory:"Process Creation" /success:disable | Out-Host
+          $off = (& $agent --platform-info 2>&1 | Out-String).Trim() -replace '^PLATFORM\s+', '' | ConvertFrom-Json
+          if ($off.process_auditing -ne $false) { throw "process_auditing is '$($off.process_auditing)' with auditing off" }
+          auditpol /set /subcategory:"Process Creation" /success:enable | Out-Host
+          $on = (& $agent --platform-info 2>&1 | Out-String).Trim() -replace '^PLATFORM\s+', '' | ConvertFrom-Json
+          if ($on.process_auditing -ne $true) { throw "process_auditing is '$($on.process_auditing)' with auditing on" }
+          if ($on.process_command_lines -ne $true) { throw "process_command_lines is '$($on.process_command_lines)' after the telemetry step enabled them" }
+          wevtutil.exe cl "Windows PowerShell"
+          if ($LASTEXITCODE -ne 0) { throw "wevtutil exit $LASTEXITCODE" }
+          $text = ""
+          for ($i = 0; $i -lt 5; $i++) {
+            Start-Sleep -Seconds 2
+            $state = Join-Path $env:RUNNER_TEMP "tawny-wesp-state-$i"
+            New-Item -ItemType Directory -Force -Path $state | Out-Null
+            $text = & $agent --eventlog-dump --state-dir $state --since-seconds 120 --wait-ms 1500 2>&1 | Out-String
+            if ($text.Contains("EVENT`tlog_cleared`t") -and $text.Contains('"success_removed":true')) { break }
+          }
+          $lines = $text -split "`r?`n"
+          $lines | Where-Object { $_ -match '^channel ' } | Out-Host
+          $cleared = @($lines | Where-Object { $_.StartsWith("EVENT`tlog_cleared`t") -and $_.Contains('"name":"Windows PowerShell"') })
+          if ($cleared.Count -eq 0) { throw "no log_cleared event for the cleared log" }
+          Write-Host $cleared[0]
+          $policy = @($lines | Where-Object { $_.StartsWith("EVENT`taudit_policy_change`t") -and $_.Contains('"subcategory":"process_creation"') -and $_.Contains('"success_removed":true') })
+          if ($policy.Count -eq 0) { throw "no audit_policy_change event for process creation" }
+          Write-Host $policy[0]
+          if (-not ($lines | Where-Object { $_ -match '^channel Microsoft-Windows-CodeIntegrity/Operational: ok' })) { throw "the Code Integrity channel could not be read" }
       # Signed self-update (#58): a key made for the run signs manifests, and
       # the real file operations run good, bad signature, bad hash, downgrade
       # and failed-health-check rollback in a temp install. On Windows this

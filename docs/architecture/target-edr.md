@@ -122,7 +122,8 @@ is the seam they attach to later.
 - `ts` is an ISO 8601 UTC string. `seq` is durable: it is stored in each
   spool record (`EVT2`) and in a `<spool>.seq` sidecar, so it keeps rising
   across restarts. `mono`, `priority` and `sensor` are accepted but not
-  sent or stored yet.
+  sent or stored. The sensor id is `sensor` in the payload instead, because
+  the batch signature covers the payload and not the envelope.
 - `event_type` keeps the agent's snake_case names (`process_start`,
   `dns_query`, ...), not the upper-case names in 2.3, so existing rules,
   hunts and backup type numbers keep working.
@@ -265,7 +266,12 @@ of running its own ETW session:
 | same | 12, 13, 14 | `registry_create` (or `registry_delete`), `registry_set`, `registry_rename` |
 | same | 7, 8, 10 | `image_load`, `remote_thread`, `process_access` |
 | `Security` | 4624, 4625, 4672, 4688 | `user_logon`, `user_logon_failed`, `special_privileges`, `process_start` (only while Sysmon is not delivering) |
-| `System` | 7045 | `service_create` |
+| same | 6, 25 | `driver_load`, `process_tamper` |
+| same | 19, 20, 21; 4 and 16 | `wmi_event`; `sensor_change` |
+| `Security` | 1102, 4719 | `log_cleared`, `audit_policy_change` |
+| `System` | 7045, 104 | `service_create`, `log_cleared` |
+| `Microsoft-Windows-Windows Defender/Operational` | 5001, 5010, 5012, 5013; 5007 | `security_product_change`; `agent_tamper` when an exclusion covers Tawny |
+| `Microsoft-Windows-CodeIntegrity/Operational` | 3023, 3077 | `code_integrity_block` |
 | `Microsoft-Windows-PowerShell/Operational` | 4104 | `powershell_script_block` |
 
 Sysmon loads its own Microsoft-signed driver. "No driver" means Tawny ships
@@ -276,22 +282,15 @@ The ETW design below is the later step. It stays the target for hosts where
 Sysmon cannot be installed and for data Sysmon does not give (token detail,
 Defender state).
 
-The Windows endpoint security platform (WESP) reached GA on Windows 11 in
-November 2026 and is the preferred source for file, process, registry,
-and Object Manager signal — plus user-mode blocking — wherever it is
-available. Unlike Sysmon, WESP needs no driver on the endpoint at all —
-not even a Microsoft-signed one — which is the direction the Driver
-Quality Initiative sets for the whole ecosystem. Where WESP is available
-it replaces the Sysmon-backed file/process/registry rows above; Sysmon,
-the Security log and the ETW design below stay the baseline for hosts
-without WESP (Windows 10, Server) and for sources WESP's initial release
-does not cover: DNS, PowerShell, authentication, services/tasks,
-Defender state, image loads. See
-[windows-endpoint-security-platform.md](../windows-endpoint-security-platform.md)
-for the event mapping, enforcement plan, resilience requirements, and the
-partner-access caveat. Envelope `sensor` ids are `wesp.file`,
-`wesp.process`, `wesp.registry`, `wesp.object` alongside the existing
-sources; one authoritative path per area, never double emission.
+The Windows endpoint security platform (WESP) reached general availability on
+Windows 11 in November 2026. It reports process, thread, image load, file,
+registry, handle and boot-driver events through a driver that Windows supplies,
+and it can block. Tawny cannot use it yet: Microsoft admits only members of the
+Microsoft Virus Initiative. If that changes, WESP becomes the source for those
+event types where it exists, with Sysmon and the event logs as the fallback and
+as the source for everything else. See
+[windows-endpoint-security-platform.md](../windows-endpoint-security-platform.md).
+The payload `sensor` id is `wesp`, with one source per event type on each host.
 
 | File | Source |
 |---|---|
@@ -308,7 +307,7 @@ sources; one authoritative path per area, never double emission.
 | `sensor.zig` | lifecycle, provider health, emits `AGENT_HEALTH` / `AGENT_TAMPER` when a provider stops delivering |
 
 Also: Defender state changes (`Microsoft-Windows-Windows Defender/Operational`
-5001/5007/5010/5012) → `SECURITY_PRODUCT_CHANGE`; Task Scheduler Operational
+5001/5010/5012/5013) → `SECURITY_PRODUCT_CHANGE` (built, from the event log); Task Scheduler Operational
 106/140/141 → scheduled task events.
 
 **Prerequisites:** a proper Windows service entry point

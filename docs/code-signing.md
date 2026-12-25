@@ -59,11 +59,13 @@ choosing. Prices and rules change, and none are quoted here.
    same CA pages, EV variant.
 3. **Microsoft Azure Artifact Signing** (formerly Trusted Signing). A monthly
    subscription where Microsoft holds the key and signs through an Azure
-   account; there is an official GitHub Action. It has eligibility rules for
-   organisations and individuals, and its availability by country has changed
-   since launch. Check that an Australian business (or individual) can enrol
-   today. Pages to check: "Artifact Signing" (or "Trusted Signing") on
-   learn.microsoft.com, its pricing page on azure.microsoft.com, and the
+   account; there is an official GitHub Action. Public Trust certificates are
+   open to organisations in Australia (checked 26 December 2026), but not to
+   individuals outside the United States and Canada. A client of the Windows
+   endpoint security platform must be signed this way
+   ([windows-endpoint-security-platform.md](windows-endpoint-security-platform.md)).
+   Pages to check: "Artifact Signing" on learn.microsoft.com, its pricing page
+   on azure.microsoft.com, and the
    Azure account needed for it. Using it creates an Azure resource, which is
    Justin's call.
 

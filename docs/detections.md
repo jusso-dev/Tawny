@@ -52,3 +52,13 @@ See `rules/README.md` for the format and the built-in rules.
 ## Change from earlier builds
 
 Before #53, a rule that didn't match by path fell back to a text search of the whole payload, and every operator behaved like "contains anywhere". Rules that leaned on that now need the right path. Before #56, Sigma imports kept one field and mapped `Image` to `processes.name`. Sigma rules are now compiled whole against the schema v2 fields. Sigma rows imported before #56 have no compiled expression and still run their single stored predicate; import them again to compile them.
+
+## Which sensor a rule needs
+
+Event types and field names are the same for every sensor, so a rule does not change when a host moves from one sensor to another. The fields that get filled do change. Security 4688, for example, has no file hash or parent command line, so a rule on those never fires on a host without Sysmon.
+
+- `schemas/events/sensors.json` lists the fields each sensor fills.
+- `GET /api/alert-rules/sensor-fit` and the Detections page check your own rules against it.
+- [sensor-rule-compatibility.md](sensor-rule-compatibility.md) has the result for the built-in rules and the SigmaHQ snapshot.
+
+To limit a rule or a hunt to one sensor, match on `sensor`, for example `sensor:security`.

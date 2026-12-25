@@ -1,160 +1,91 @@
-# Windows endpoint security platform (WESP) — adoption plan
+# Windows endpoint security platform (WESP): adoption plan
 
-Status: **direction**, 2026-11-19. Source: Microsoft, "What's next: Windows
-endpoint security platform and driver quality", Windows IT Pro Blog,
-2026-11-17 —
-<https://techcommunity.microsoft.com/blog/windows-itpro-blog/whats-next-windows-endpoint-security-platform-and-driver-quality/4572663>.
+Status: **waiting on access**. First written 19 November 2026, corrected 26 December 2026 against Microsoft's published API documentation. Tawny has no WESP sensor. What that means for customers is in [wesp-readiness-2026.md](wesp-readiness-2026.md).
 
-This document aligns Tawny's Windows direction with that announcement. It
-changes nothing running today: Windows signal depth (Phase 2) shipped as
-Sysmon plus event-log subscriptions, and enforcement (Phase 6) shipped as
-signed response actions with WFP isolation. It changes where Windows
-signal and enforcement come from **next** in
-[architecture/target-edr.md](architecture/target-edr.md).
+## What WESP is
 
-## What the announcement changes
+WESP is part of Windows 11. It gives security products a user-mode API to watch activity and to block it. The products use a driver that Windows supplies (`wesp.sys`), through a client library (`espclient.dll`), and need no driver of their own.
 
-The Windows endpoint security platform (WESP) reached general availability
-on Windows 11 in November 2026. It gives security products **user-mode
-APIs** for capabilities that historically required kernel-mode code:
+For Tawny this supports the founding constraint: no kernel hooks, no driver signing. It would also add the one thing the current sensors cannot do, which is to block an action before it happens.
 
-- **Observation** — monitoring across file systems, processes, the
-  registry, and the Object Manager, with notification of relevant events.
-- **Enforcement** — filtering and blocking: a security product can block
-  events as appropriate, from user mode, with no kernel component of its
-  own.
-- **Resilience** — if a client or protection rule causes a problem during
-  startup, Windows recovery mechanisms restore the system. Resilience is a
-  property of the platform, not a burden repeated in every vendor's driver.
+Microsoft announced general availability on 17 November 2026. Its API documentation of the same date still says preview, and says the API can change.
 
-The same announcement covers the Driver Quality Initiative (DQI), whose
-direction is unambiguous: more drivers in user mode, Microsoft-maintained
-class drivers, stronger partner verification, full lifecycle servicing,
-and quality measures broadened "beyond crashes to include installation and
-startup failures, functional reliability, and performance".
+## What Tawny needs before it can use WESP
 
-For Tawny this confirms the founding constraint — *no kernel hooks, no
-driver signing* — and turns it into the strategy. The shipped Windows
-sensor leans on Sysmon, which loads its own Microsoft-signed driver and
-remains optional; WESP is the step that removes the driver dependency
-entirely and adds the one capability the current stack lacks: blocking
-before launch, from user mode, with Windows-managed recovery. Tawny never
-ships a Windows kernel component either way; what a kernel driver would
-have provided now comes from the platform.
+In this order. Source: Microsoft's requirements page.
 
-Major vendors have announced WESP adoption across Q4 2026 (Bitdefender,
-Sophos) and H1 2027 (CrowdStrike Falcon, ESET, SentinelOne, Trellix,
-TrendAI, Microsoft Defender in preview). The ecosystem direction and the
-CrowdStrike-style outage lesson behind it are the context for this plan.
+1. **Microsoft Virus Initiative (MVI) membership.** Required in the first release. Members need a commercially available product with real-time malware protection, and a certificate from a listed test lab every year. Microsoft says later updates will open some features to non-members.
+2. **An Artifact Signing certificate profile** of the type "Windows endpoint security platform", Public Trust. Australian organisations are eligible.
+3. **A signed agent executable**, with the signature embedded and the file linked with `/integritycheck`. Whether Zig's linker can set that flag has not been checked.
+4. **Microsoft's approval of the profile.** It reaches endpoints as a Code Integrity policy through Windows updates. Microsoft gives no lead time. An endpoint that does not get Windows updates may never recognise the agent.
+5. **A supported Windows build:** Windows 11 25H2 from 26200.9818 or 26H2 from 26300.9818. No Windows 10 or Windows Server release is listed.
 
-## Signal mapping
+Development can start without steps 1, 2 and 4. Microsoft documents a test mode for an isolated machine, with test signing on and Secure Boot and memory integrity off. It uses a `WespPermissions` value under Image File Execution Options. Tawny alerts when that value appears, because it does not belong on a production host.
 
-WESP's initial monitored areas map onto Tawny's canonical event model
-(schema v2, target-edr.md §2.3) almost one-to-one:
+## What it would report
 
-| WESP area | Tawny event types | Envelope `sensor` |
+One source per event type on each host. WESP would replace Sysmon only where the table says so.
+
+| Tawny event type | WESP event | Notes |
 | --- | --- | --- |
-| Processes | `PROCESS_START`, `PROCESS_EXIT` | `wesp.process` |
-| File system | `FILE_CREATE`, `FILE_WRITE`, `FILE_DELETE`, `FILE_RENAME` | `wesp.file` |
-| Registry | `REGISTRY_CREATE`, `REGISTRY_SET`, `REGISTRY_DELETE` | `wesp.registry` |
-| Object Manager | object/handle activity — stored as raw/diagnostic events until a typed payload is designed | `wesp.object` |
+| `process_start`, `process_exit` | `PROCESS_CREATE`, `PROCESS_TERMINATE` | No file hash, version information, working directory or logon id. The user is a SID, not a name. |
+| `image_load` | `PROCESS_LOAD_IMAGE` | No hash or signer. |
+| `remote_thread` | `THREAD_CREATE` with the remote flag | |
+| `process_access` | `OB_CREATE_HANDLE`, `OB_DUPLICATE_HANDLE` | No call trace. |
+| `file_create`, `file_delete` | `FO_CREATE`, `FS_SET_FILE_INFORMATION` | `FO_WRITE` would also show files being encrypted in place, which Tawny cannot see today. |
+| `registry_*` | `REG_CREATE_KEY`, `REG_SET_VALUE_KEY` and related | |
+| `driver_load` | `BOOT_LOAD_DRIVER` | Boot-start drivers only. |
 
-The current sensor (Sysmon plus `EvtSubscribe`, with Security 4688 when
-Sysmon is absent) stays the source for what WESP's initial release does not
-cover: DNS, PowerShell 4104, authentication, service/task lifecycle,
-Defender state, and image loads — and for every host without WESP:
+WESP has no events for DNS, network connections, PowerShell, logons, services, WMI or process tampering. Sysmon and the event logs stay the source for those.
 
-- **Sysmon plus the event log is the shipping baseline** — works on
-  Windows 10/11/Server, no partner gating, observe-only, needs the
-  optional Microsoft-signed Sysmon driver.
-- **WESP adds depth and blocking** on capable Windows 11 hosts with no
-  driver at all, and replaces the Sysmon-backed file/process/registry rows
-  where it exists (one authoritative path per area, not double emission).
-- **ETW stays the later-step design** in target-edr.md §3.4 for hosts
-  where Sysmon cannot be installed and for data neither WESP nor Sysmon
-  gives (token detail, Defender state).
+The November version of this plan said WESP did not cover image loads. It does, along with threads, handles and boot-start drivers.
 
-## Enforcement mapping
+**The agent has to fill the gaps.** Used as it comes, WESP would make detection worse: 64 of 1,192 SigmaHQ process rules could never fire, and 604 would lose a field. If the agent looks up hashes, version information and user names itself, 1,182 work fully ([sensor-rule-compatibility.md](sensor-rule-compatibility.md)). That work belongs in the first version.
 
-Target-edr.md §18.3 accepted a gap: the user-mode stack can observe but
-not block before launch, so prevention was limited to post-launch kill,
-quarantine, and WFP network blocking (the latter now live). WESP closes
-that gap on capable hosts:
+The `sensor` value will be `wesp`. It goes in the event payload and not the batch envelope, because the device signature covers only the payload.
 
-| Response action | Mechanism with WESP | Fallback without WESP |
+## What it would block
+
+| Response | With WESP | Without WESP (today) |
 | --- | --- | --- |
-| `block_indicator` (hash/path) | WESP file/process protection rule: deny execution or write, pre-launch | local deny check on exec; post-launch kill |
-| `quarantine_file` | WESP deny plus the quarantine move (§9.4) | quarantine move after detection |
-| Registry tamper prevention | WESP registry protection rule | detect-only (`REGISTRY_*`) |
-| `isolate` (network) | unchanged — WFP sublayer with failsafe (§9.3); WESP is not a network filter | same |
+| Block a file by path or hash | Rule with `ESP_RULE_ACTION_BLOCK` on process create. WESP does not supply hashes, so hash rules need the agent to resolve them to files first. | Kill after launch, then quarantine |
+| Protect the agent's files, registry keys and process | Block rules on file, registry and handle events | Detect and alert |
+| Protect the agent process from administrators | Protected Process Light, which WESP offers without an early-launch driver | Not available |
+| Isolate a host | No change | Windows Filtering Platform |
 
-Windows partners cite WESP for boot-time protection as well; Tawny's
-analogue is startup ordering plus the observe-only-until-healthy rule
-below, not a boot driver.
+The capabilities a client gets depend on the tier Microsoft gives it. `EspGetEventCapabilities` reports them at run time, and the agent must ask instead of assuming.
 
-## Resilience requirements
+## Rules for building it
 
-Windows manages recovery for WESP client failures at startup. Tawny's own
-rules must not undo that property:
+1. **No blocking rule outlives its purpose.** Use `ESP_RULE_LIFETIME_CLIENT_SESSION` or `ESP_RULE_LIFETIME_BOOT_SESSION`. Do not use the two persisted lifetimes for blocking: those rules keep applying across restarts, even when the agent is not running.
+2. **Observe first.** Start with blocking off, and turn it on only after a successful heartbeat.
+3. **Every blocking rule has an expiry** (24 hours by default) in the action journal, enforced on the endpoint without the server. Isolation already works this way.
+4. **Reconcile at start.** Compare WESP's rules with the journal, and remove any the journal does not know.
+5. **Fall back in the same pass.** If the client disconnects or the platform fails, Sysmon and the event logs take over at once, as Security 4688 now does when Sysmon stops.
+6. **Report loss.** A full event queue drops new events. Add the count to `events_dropped`, and send `sensor_health` when the queue-full callback fires.
+7. **Register once.** `EspRegisterClient` belongs in the installer and `EspUnregisterClient` in the uninstaller, not at service start.
+8. **Do not code against guessed shapes.** Use `espclient.h` and `esptypes.h` from the Windows SDK for the build being targeted.
 
-1. **Blocking rules expire locally.** Every WESP blocking rule carries
-   `max_duration` (default 24 h), stored beside the action journal,
-   mirroring the isolation failsafe in §9.3. The agent clears expired
-   rules at startup and on a timer without server contact.
-2. **Rules are journaled and reconciled.** On start, existing Tawny WESP
-   rules are reconciled against journal state so a crash can neither
-   orphan a rule nor silently drop one.
-3. **Observe-only until healthy.** The agent starts with blocking
-   disabled and switches to enforce only after a successful heartbeat, so
-   a bad rule or a degraded sensor can never brick an endpoint's boot
-   before the server can retract it.
-4. **Fail closed to observe, never to permissive silence.** A sensor that
-   fails its health check drops to observe-only and raises
-   `AGENT_HEALTH`/`AGENT_TAMPER`; it does not keep enforcing with stale
-   state and does not pretend to be healthy.
+## Driver Quality Initiative
 
-## DQI-aligned quality gates
+Microsoft's measures map to Tawny as follows.
 
-DQI's user-experience-correlated quality measures become Tawny's agent
-quality gates, enforced in the Phase 8 bench harness and reported through
-`AGENT_HEALTH`:
-
-| DQI measure | Tawny gate |
+| Measure | Tawny today |
 | --- | --- |
-| Installation failures | installer self-verification (SHA-256, GitHub provenance) already fail-closed; add post-install smoke (`tawny-agent` banner + config check) and an install-failure counter |
-| Startup failures | time from service start to first heartbeat; crash-loop detection that falls back to observe-only |
-| Functional reliability | per-sensor status and last-event age in `AGENT_HEALTH`; periodic reconciliation snapshot vs live sensor diff (already planned for ETW in §3.4) |
-| Performance | existing budgets: idle CPU ≈0%, <1% typical, RSS <60 MB, bounded spool, upload caps |
+| Installation failures | The installer checks SHA-256 and GitHub provenance and stops on a mismatch. Failed installs are not counted. |
+| Startup failures | An unexpected stop raises `Agent tamper`. Time to first heartbeat is not measured. |
+| Functional reliability | Each sensor's state, last event and lost events go out with every heartbeat. |
+| Performance | Targets are in [architecture/target-edr.md](architecture/target-edr.md). They are not measured in CI. |
 
-## Fleet readiness (landed in this change)
+## What is in place
 
-WESP is Windows 11, and partner availability varies by provider. The
-first operational prerequisite is knowing what each endpoint runs.
+- The agent reports the Windows version with its update level, client or server, and whether the two WESP files are present. It checks at every heartbeat and never loads the library.
+- `GET /api/fleet/wesp` and the Agents page show which hosts could run WESP.
+- The rule check already has a planned WESP column, so the effect of any field is known before code is written.
 
-- Enrollment now reports a real `os_version`: Windows
-  `major.minor.build` via `RtlGetVersion` (build ≥ 22000 is Windows 11),
-  macOS product version via `kern.osproductversion`, Linux kernel release.
-  Previously every agent enrolled as `unknown`, although `docs/api.md`
-  already documented a real version in the enroll payload.
-- The agents table shows that value, so a fleet's Windows 11 population
-  is visible at a glance instead of buried in hourly `system_info`
-  telemetry.
-- Agents enrolled before this change keep their stored `os_version` until
-  they re-enroll; heartbeat does not rewrite identity facts.
+## Still unknown
 
-## Open questions
-
-- The announcement does not state the minimum Windows 11 build for WESP
-  clients, and the public API surface details live at
-  <https://aka.ms/windowsendpointsecurityplatform>. Do not code against
-  invented API shapes; revisit this section when Microsoft publishes the
-  SDK contract.
-- WESP access may be gated on a Microsoft security partner program. If
-  access is unavailable to Tawny, the shipped Sysmon-plus-event-log sensor
-  and ETW later-step design in §3.4 remain the sensor plan, enforcement
-  stays post-launch plus WFP, and this document becomes a watch-item rather
-  than a commitment. The architecture does not change either way; only
-  blocking depth does.
-- Windows Server and Windows 10 fleets never receive WESP per the
-  announcement ("general availability on Windows 11"); the observe-only
-  baseline plus post-launch response is the permanent story there.
+- When Microsoft will open WESP to non-members, and for which events.
+- Whether process creation can be blocked by the tier Tawny would get.
+- How Windows recovers when a client or rule breaks startup. Microsoft says it does, and gives no detail.
+- Whether later Windows releases keep the same floor. The server reports builds that are not on Microsoft's list as "not known".

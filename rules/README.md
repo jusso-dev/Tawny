@@ -31,6 +31,15 @@ where:
   ImagePath|contains: ['\Users\', '\Temp\']
 ```
 
+`unless` takes the same form as `where` and leaves out events that match it. It works in all three kinds, and in a sequence it goes on the step.
+
+```yaml
+where:
+  TargetImage|endswith: '\lsass.exe'
+unless:
+  SourceImage: 'C:\Windows\System32\wininit.exe'
+```
+
 ### `kind: sequence`
 
 Ordered steps for the same `by` key inside `within`.
@@ -83,7 +92,21 @@ The daily purge job deletes sequence state and counters an hour after they expir
 | `office-spawns-shell.yml` | atomic | an Office app starting `powershell.exe`, `pwsh.exe` or `cmd.exe` |
 | `service-in-user-writable-folder.yml` | atomic | a new service (7045) whose image path is in a user-writable folder |
 | `encoded-powershell-then-connect.yml` | sequence | PowerShell with `-enc` (and short forms) then an outbound connection from the same process entity |
+| `boot-protection-weakened.yml` | atomic | driver signing or normal boot was switched off |
+| `defender-protection-off.yml` | atomic | Microsoft Defender protection was switched off |
+| `driver-blocked.yml` | atomic | Windows refused to load a driver |
+| `event-log-cleared.yml` | atomic | a security event log was cleared |
+| `lsass-memory-access.yml` | atomic | a process opened LSASS with memory read access |
+| `mass-document-deletion.yml` | threshold | one process deleted many documents |
+| `process-auditing-off.yml` | atomic | process or logon auditing was switched off |
+| `process-image-replaced.yml` | atomic | a running process had its image replaced |
+| `remote-thread-injection.yml` | atomic | a thread was started in another process |
+| `sysmon-reconfigured.yml` | atomic | the Sysmon configuration changed |
+| `system-recovery-disabled.yml` | atomic | system recovery was disabled or backups deleted |
+| `untrusted-driver-loaded.yml` | atomic | a driver without a valid signature was loaded |
+| `wesp-debug-permission.yml` | atomic | a program was given WESP debug access |
+| `wmi-consumer-created.yml` | atomic | a WMI event consumer runs a command |
 
 The server seeds them into every tenant on its first job pass and whenever the tenant count changes (`server/src/detect/builtin.zig`). A tenant that disables or edits a built-in keeps the change. A deleted built-in comes back, so disable it instead.
 
-Fixture tests in `server/src/detect/correlation_test.zig` fire each built-in once and check that near misses do not fire.
+`server/src/detect/correlation_test.zig` and `server/src/detect/builtin_test.zig` fire the built-ins and check that near misses do not. `docs/sensor-rule-compatibility.md` shows which of them work without Sysmon.
