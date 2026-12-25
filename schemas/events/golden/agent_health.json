@@ -9,12 +9,19 @@
     {
       "name": "Microsoft-Windows-Sysmon/Operational",
       "status": "running",
-      "last_event_age_seconds": 3
+      "last_event_age_seconds": 3,
+      "source": "sysmon",
+      "events_dropped": 0
     }
   ],
   "update": {
     "state": "idle",
     "ring": "100",
     "bucket": 42
+  },
+  "platform": {
+    "os_version": "10.0.26200.9818",
+    "product_type": "workstation",
+    "wesp_runtime": true
   }
 }

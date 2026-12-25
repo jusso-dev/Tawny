@@ -21,6 +21,7 @@
         "missing",
         "access_denied",
         "silent",
+        "stopped",
         "failed",
         "unknown"
       ]

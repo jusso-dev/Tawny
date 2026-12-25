@@ -1,0 +1,13 @@
+{
+  "sensor": "defender",
+  "channel": "Microsoft-Windows-Windows Defender/Operational",
+  "event_id": 5001,
+  "record_id": 771,
+  "ts": "2026-11-09T01:27:00.1000000Z",
+  "product": {
+    "name": "Microsoft Defender Antivirus",
+    "version": "4.18.26100.3",
+    "change": "real_time_protection_disabled",
+    "protection_reduced": true
+  }
+}

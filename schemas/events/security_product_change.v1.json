@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "security_product_change.v1.json",
+  "title": "Security product protection changed",
+  "type": "object",
+  "required": [
+    "product"
+  ],
+  "properties": {
+    "sensor": {
+      "type": "string"
+    },
+    "product": {
+      "type": "object",
+      "required": [
+        "name",
+        "change",
+        "protection_reduced"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "change": {
+          "enum": [
+            "real_time_protection_disabled",
+            "malware_scanning_disabled",
+            "virus_scanning_disabled",
+            "change_blocked_by_tamper_protection"
+          ]
+        },
+        "protection_reduced": {
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-CodeIntegrity' Guid='{4ee76bd8-3cf4-44a0-a0ac-3937643e37a3}'/><EventID>3077</EventID><Version>5</Version><Level>4</Level><Task>0</Task><Opcode>0</Opcode><Keywords>0x8000000000000000</Keywords><TimeCreated SystemTime='2026-11-09T01:28:00.1000000Z'/><EventRecordID>311</EventRecordID><Correlation/><Execution ProcessID='3120' ThreadID='4012'/><Channel>Microsoft-Windows-CodeIntegrity/Operational</Channel><Computer>WIN-TAWNY01</Computer><Security UserID='S-1-5-18'/></System><EventData>
+<Data Name='FileNameLength'>56</Data>
+<Data Name='File Name'>\Device\HarddiskVolume3\Users\Public\rtcore64.sys</Data>
+<Data Name='ProcessNameLength'>6</Data>
+<Data Name='Process Name'>System</Data>
+<Data Name='Requested Signing Level'>2</Data>
+<Data Name='Validated Signing Level'>1</Data>
+<Data Name='Status'>0xc0e90002</Data>
+<Data Name='SHA256 Flat Hash'>01AA278B07B58DC46C84BD0B1B5C8E9EE4E62EA0BF7A695862444AF32E87F1FD</Data>
+<Data Name='SI Signing Scenario'>0</Data>
+<Data Name='PolicyName'>Microsoft Windows Driver Policy</Data>
+<Data Name='OriginalFileName'>RTCore64.sys</Data>
+</EventData></Event>

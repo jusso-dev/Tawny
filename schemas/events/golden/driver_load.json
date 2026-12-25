@@ -1,0 +1,23 @@
+{
+  "sensor": "sysmon",
+  "channel": "Microsoft-Windows-Sysmon/Operational",
+  "event_id": 6,
+  "record_id": 48301,
+  "ts": "2026-11-09T01:21:00.1000000Z",
+  "file": {
+    "path": "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\rtcore64.sys",
+    "name": "rtcore64.sys",
+    "extension": "sys",
+    "hashes": {
+      "sha1": "f6f11ad2cd2b0cf95ed42324876bee1d83e01775",
+      "md5": "2d8e4f38b36c334d0a32a7324832501d",
+      "sha256": "01aa278b07b58dc46c84bd0b1b5c8e9ee4e62ea0bf7a695862444af32e87f1fd",
+      "imphash": "538e5e595c61d2ea8defb7b047784734"
+    },
+    "signature": {
+      "signed": true,
+      "status": "Expired",
+      "signer": "MICRO-STAR INTERNATIONAL CO., LTD."
+    }
+  }
+}

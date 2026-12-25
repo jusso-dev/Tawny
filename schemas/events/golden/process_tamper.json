@@ -1,0 +1,20 @@
+{
+  "sensor": "sysmon",
+  "channel": "Microsoft-Windows-Sysmon/Operational",
+  "event_id": 25,
+  "record_id": 48306,
+  "ts": "2026-11-09T01:24:00.1000000Z",
+  "process": {
+    "guid": "{4f3c6a1e-b7d0-672e-3101-000000001e00}",
+    "pid": 8120,
+    "image": "C:\\Windows\\System32\\svchost.exe",
+    "name": "svchost.exe",
+    "user": {
+      "name": "runneradmin",
+      "domain": "WIN-TAWNY01"
+    }
+  },
+  "tamper": {
+    "type": "Image is replaced"
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "code_integrity_block.v1.json",
+  "title": "Code Integrity refused a file",
+  "type": "object",
+  "required": [
+    "file",
+    "block"
+  ],
+  "properties": {
+    "sensor": {
+      "type": "string"
+    },
+    "file": {
+      "type": "object"
+    },
+    "process": {
+      "type": "object"
+    },
+    "block": {
+      "type": "object",
+      "required": [
+        "driver"
+      ],
+      "properties": {
+        "driver": {
+          "type": "boolean"
+        },
+        "policy": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

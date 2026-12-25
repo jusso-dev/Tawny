@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "driver_load.v1.json",
+  "title": "A driver was loaded",
+  "type": "object",
+  "required": [
+    "file"
+  ],
+  "properties": {
+    "sensor": {
+      "type": "string"
+    },
+    "file": {
+      "type": "object"
+    }
+  }
+}

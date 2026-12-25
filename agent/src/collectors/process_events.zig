@@ -13,6 +13,9 @@ const max_hash_cache_entries: usize = 1024;
 /// mainstream architecture (it is ABI, independent of CONFIG_HZ).
 const linux_user_hz: u64 = 100;
 
+/// `sensor` id on events from this collector.
+pub const sensor_id: []const u8 = if (builtin.target.os.tag == .macos) "libproc" else "proc_poller";
+
 /// Diff-based process launch collector. Tracks live (pid, start time) pairs
 /// across invocations and emits a `process_start` event for every pair that
 /// has appeared since the previous tick. The image SHA-256 is computed from
@@ -212,7 +215,7 @@ const LaunchFields = struct {
 /// `process_exit` data: {process{entity_id,pid},end_time}.
 fn buildExitEvent(alloc: std.mem.Allocator, id: entity.Id, pid: u32, end_100ns: u64) ![]u8 {
     var buf: [24]u8 = undefined;
-    return std.fmt.allocPrint(alloc, "{{\"process\":{{\"entity_id\":\"{s}\",\"pid\":{d}}},\"end_time\":\"{s}\"}}", .{ &id, pid, entity.formatIso(&buf, end_100ns) });
+    return std.fmt.allocPrint(alloc, "{{\"sensor\":\"{s}\",\"process\":{{\"entity_id\":\"{s}\",\"pid\":{d}}},\"end_time\":\"{s}\"}}", .{ sensor_id, &id, pid, entity.formatIso(&buf, end_100ns) });
 }
 
 pub fn linuxStart100ns(boot_unix: u64, start_ticks: u64) ?u64 {
@@ -250,6 +253,8 @@ fn buildLaunchEvent(alloc: std.mem.Allocator, hashes: *HashCache, f: LaunchField
     errdefer out.deinit();
     var jw: std.json.Stringify = .{ .writer = &out.writer };
     try jw.beginObject();
+    try jw.objectField("sensor");
+    try jw.write(sensor_id);
     try jw.objectField("process");
     try jw.beginObject();
     if (f.entity_id) |id| {
@@ -572,6 +577,7 @@ test "launch payload shape is shared across platforms" {
     try std.testing.expectEqualStrings(&parent_id, parent.get("entity_id").?.string);
     try std.testing.expectEqual(@as(i64, 1), parent.get("pid").?.integer);
     try schema_check.expectValid(std.testing.allocator, "process_start", payload);
+    try @import("../sensor_catalog.zig").expectListed(std.testing.allocator, sensor_id, "process_start", payload);
 }
 
 test "exit payload matches its schema" {
@@ -580,6 +586,7 @@ test "exit payload matches its schema" {
     defer std.testing.allocator.free(payload);
     try std.testing.expect(std.mem.indexOf(u8, payload, &id) != null);
     try schema_check.expectValid(std.testing.allocator, "process_exit", payload);
+    try @import("../sensor_catalog.zig").expectListed(std.testing.allocator, sensor_id, "process_exit", payload);
 }
 
 test "linux and macos start times convert to 100 ns ticks" {

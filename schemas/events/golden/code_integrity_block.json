@@ -1,0 +1,25 @@
+{
+  "sensor": "code_integrity",
+  "channel": "Microsoft-Windows-CodeIntegrity/Operational",
+  "event_id": 3077,
+  "record_id": 311,
+  "ts": "2026-11-09T01:28:00.1000000Z",
+  "file": {
+    "path": "\\Device\\HarddiskVolume3\\Users\\Public\\rtcore64.sys",
+    "name": "rtcore64.sys",
+    "extension": "sys",
+    "original_file_name": "RTCore64.sys",
+    "hashes": {
+      "sha256": "01aa278b07b58dc46c84bd0b1b5c8e9ee4e62ea0bf7a695862444af32e87f1fd"
+    }
+  },
+  "process": {
+    "image": "System",
+    "name": "System"
+  },
+  "block": {
+    "driver": true,
+    "policy": "Microsoft Windows Driver Policy",
+    "status": "0xc0e90002"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "log_cleared.v1.json",
+  "title": "An event log was cleared",
+  "type": "object",
+  "required": [
+    "log"
+  ],
+  "properties": {
+    "sensor": {
+      "type": "string"
+    },
+    "user": {
+      "$ref": "common.v1.json#/$defs/user"
+    },
+    "log": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "backup_path": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

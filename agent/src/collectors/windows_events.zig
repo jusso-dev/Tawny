@@ -14,6 +14,8 @@ const schema_check = @import("../schema_check.zig");
 const iox = @import("../io_compat.zig");
 const eventlog = if (builtin.target.os.tag == .windows) @import("../platform/windows/eventlog.zig") else struct {};
 const tamper = @import("../tamper.zig");
+const scm = @import("../platform/windows/scm.zig");
+const sensor_catalog = @import("../sensor_catalog.zig");
 
 const Jw = std.json.Stringify;
 
@@ -36,7 +38,9 @@ const max_registry_data_bytes: usize = 1024;
 // ---------------------------------------------------------------------------
 // Channels
 
-pub const Source = enum { sysmon, security, system, powershell, defender };
+/// Also the `sensor` id in payloads. Ids are listed with the fields each one
+/// fills in schemas/events/sensors.json.
+pub const Source = enum { sysmon, security, system, powershell, defender, code_integrity };
 
 pub const Channel = struct {
     source: Source,
@@ -49,29 +53,41 @@ pub const channels = [_]Channel{
     .{
         .source = .sysmon,
         .path = "Microsoft-Windows-Sysmon/Operational",
-        .event_filter = "EventID=1 or EventID=3 or EventID=5 or EventID=7 or EventID=8 or EventID=10 or EventID=11 or EventID=12 or EventID=13 or EventID=14 or EventID=22 or EventID=23 or EventID=26",
+        // Ranges keep the query under the event log's limit of about 20
+        // terms: 1, 3-8, 10-14, 16, 19-23, 25, 26.
+        .event_filter = "EventID=1 or (EventID >= 3 and EventID <= 8) or (EventID >= 10 and EventID <= 14) or EventID=16 or (EventID >= 19 and EventID <= 23) or EventID=25 or EventID=26",
     },
     .{
         .source = .security,
         .path = "Security",
-        .event_filter = "EventID=4624 or EventID=4625 or EventID=4672 or EventID=4688",
+        .event_filter = "EventID=1102 or EventID=4624 or EventID=4625 or EventID=4672 or EventID=4688 or EventID=4719",
     },
     .{
         .source = .system,
         .path = "System",
-        .event_filter = "EventID=7045",
+        .event_filter = "EventID=104 or EventID=7045",
     },
     .{
         .source = .powershell,
         .path = "Microsoft-Windows-PowerShell/Operational",
         .event_filter = "EventID=4104",
     },
-    // Defender configuration changes (#58). Only 5007 entries that add an
-    // exclusion covering a Tawny path become events (agent_tamper).
+    // Defender. 5001, 5010 and 5012 say protection was switched off and 5013
+    // that tamper protection refused a change. Of the 5007 configuration
+    // changes, only a new exclusion covering a Tawny path becomes an event
+    // (agent_tamper, #58).
     .{
         .source = .defender,
         .path = "Microsoft-Windows-Windows Defender/Operational",
-        .event_filter = "EventID=5007",
+        .event_filter = "EventID=5001 or EventID=5007 or EventID=5010 or EventID=5012 or EventID=5013",
+    },
+    // Code Integrity refusals: 3023 is a driver that failed policy (the
+    // vulnerable driver blocklist, a revoked signature), 3077 any file an
+    // enforced App Control policy blocked. Present without Sysmon.
+    .{
+        .source = .code_integrity,
+        .path = "Microsoft-Windows-CodeIntegrity/Operational",
+        .event_filter = "EventID=3023 or EventID=3077",
     },
 };
 
@@ -114,6 +130,8 @@ pub const Item = struct {
     /// deduplicated by the server. All zero means "pick a random id".
     client_event_id: [16]u8,
     payload: []u8,
+    /// Index into `channels`, so a refused item counts against its sensor.
+    channel: ?u8 = null,
 };
 
 pub fn freeItems(alloc: std.mem.Allocator, items: []Item) void {
@@ -176,6 +194,9 @@ pub const Counters = struct {
     dropped_queue: u64 = 0,
     /// Event IDs that reached the collector but have no mapper.
     dropped_unmapped: u64 = 0,
+    /// Defender 5007 changes that do not concern Tawny. Read and set aside on
+    /// purpose, so not a drop.
+    ignored_defender: u64 = 0,
     /// Script block parts thrown away because the pending map was full.
     dropped_script_parts: u64 = 0,
     /// Security 4688 skipped because Sysmon 1 covers process creation.
@@ -229,7 +250,9 @@ pub fn mapEventWith(alloc: std.mem.Allocator, ev: *const evtxml.Event, table: ?*
         .sysmon => switch (ev.event_id) {
             1 => "process_start",
             3 => "network_connect",
+            4, 16 => "sensor_change",
             5 => "process_exit",
+            6 => "driver_load",
             7 => "image_load",
             8 => "remote_thread",
             10 => "process_access",
@@ -237,22 +260,35 @@ pub fn mapEventWith(alloc: std.mem.Allocator, ev: *const evtxml.Event, table: ?*
             12 => if (isRegistryDelete(ev)) "registry_delete" else "registry_create",
             13 => "registry_set",
             14 => "registry_rename",
+            19, 20, 21 => "wmi_event",
             22 => "dns_query",
             23, 26 => "file_delete",
+            25 => "process_tamper",
             else => return null,
         },
         .security => switch (ev.event_id) {
+            1102 => "log_cleared",
             4624 => "user_logon",
             4625 => "user_logon_failed",
             4672 => "special_privileges",
             4688 => "process_start",
+            4719 => "audit_policy_change",
             else => return null,
         },
         .system => switch (ev.event_id) {
+            104 => "log_cleared",
             7045 => "service_create",
             else => return null,
         },
-        .powershell, .defender => return null,
+        .defender => switch (ev.event_id) {
+            5001, 5010, 5012, 5013 => "security_product_change",
+            else => return null,
+        },
+        .code_integrity => switch (ev.event_id) {
+            3023, 3077 => "code_integrity_block",
+            else => return null,
+        },
+        .powershell => return null,
     };
 
     var out: std.Io.Writer.Allocating = .init(alloc);
@@ -264,7 +300,9 @@ pub fn mapEventWith(alloc: std.mem.Allocator, ev: *const evtxml.Event, table: ?*
         .sysmon => switch (ev.event_id) {
             1 => try mapSysmon1(alloc, &jw, ev),
             3 => try mapSysmon3(&jw, ev),
+            4, 16 => try mapSysmonChange(&jw, ev),
             5 => try mapSysmon5(&jw, ev),
+            6 => try mapSysmon6(&jw, ev),
             7 => try mapSysmon7(&jw, ev),
             8 => try mapSysmon8(&jw, ev),
             10 => try mapSysmon10(&jw, ev),
@@ -272,20 +310,29 @@ pub fn mapEventWith(alloc: std.mem.Allocator, ev: *const evtxml.Event, table: ?*
             12 => try mapSysmon12(&jw, ev),
             13 => try mapSysmon13(&jw, ev),
             14 => try mapSysmon14(&jw, ev),
+            19, 20, 21 => try mapSysmonWmi(alloc, &jw, ev),
             22 => try mapSysmon22(&jw, ev),
             23 => try mapSysmon23(&jw, ev),
+            25 => try mapSysmon25(&jw, ev),
             26 => try mapSysmon26(&jw, ev),
             else => unreachable,
         },
         .security => switch (ev.event_id) {
+            1102 => try mapLogCleared(&jw, ev, "Security"),
             4624 => try mapSecurity4624(&jw, ev),
             4625 => try mapSecurity4625(&jw, ev),
             4672 => try mapSecurity4672(&jw, ev),
             4688 => try mapSecurity4688(alloc, &jw, ev),
+            4719 => try mapSecurity4719(&jw, ev),
             else => unreachable,
         },
-        .system => try mapSystem7045(alloc, &jw, ev),
-        .powershell, .defender => unreachable,
+        .system => switch (ev.event_id) {
+            104 => try mapLogCleared(&jw, ev, ev.get("Channel")),
+            else => try mapSystem7045(alloc, &jw, ev),
+        },
+        .defender => try mapDefenderState(&jw, ev),
+        .code_integrity => try mapCodeIntegrity(&jw, ev),
+        .powershell => unreachable,
     }
     try jw.endObject();
     return .{ .event_type = event_type, .payload = try out.toOwnedSlice() };
@@ -321,6 +368,8 @@ fn mapSysmon1(alloc: std.mem.Allocator, jw: *Jw, ev: *const evtxml.Event) !void 
     try str(jw, "original_file_name", ev.get("OriginalFileName"));
     try str(jw, "company", ev.get("Company"));
     try str(jw, "description", ev.get("Description"));
+    try str(jw, "product", ev.get("Product"));
+    try str(jw, "file_version", ev.get("FileVersion"));
     try hashes(jw, ev.get("Hashes"));
     try jw.endObject();
 
@@ -351,14 +400,31 @@ fn mapSysmon3(jw: *Jw, ev: *const evtxml.Event) !void {
     try jw.endObject();
 }
 
-/// Sysmon 5: process terminated.
-fn mapSysmon5(jw: *Jw, ev: *const evtxml.Event) !void {
-    try sysmonProcess(jw, ev);
+/// Sysmon 4 (service started or stopped) and 16 (configuration changed).
+fn mapSysmonChange(jw: *Jw, ev: *const evtxml.Event) !void {
+    try jw.objectField("change");
+    try jw.beginObject();
+    try jw.objectField("kind");
+    if (ev.event_id == 4) {
+        try jw.write("service_state");
+        try str(jw, "state", ev.get("State"));
+        try str(jw, "version", ev.get("Version"));
+        try str(jw, "schema_version", ev.get("SchemaVersion"));
+    } else {
+        try jw.write("configuration");
+        try str(jw, "configuration", ev.get("Configuration"));
+        try str(jw, "configuration_hash", ev.get("ConfigurationFileHash"));
+    }
+    try jw.endObject();
 }
 
-/// Sysmon 7: image loaded.
-fn mapSysmon7(jw: *Jw, ev: *const evtxml.Event) !void {
-    try sysmonProcess(jw, ev);
+/// Sysmon 6: driver loaded. The kernel loads it, so there is no process.
+fn mapSysmon6(jw: *Jw, ev: *const evtxml.Event) !void {
+    try loadedFile(jw, ev);
+}
+
+/// `file{path,name,extension,hashes,signature}` for a loaded driver or image.
+fn loadedFile(jw: *Jw, ev: *const evtxml.Event) !void {
     try jw.objectField("file");
     try jw.beginObject();
     try pathFields(jw, ev.get("ImageLoaded"));
@@ -372,6 +438,55 @@ fn mapSysmon7(jw: *Jw, ev: *const evtxml.Event) !void {
     try str(jw, "signer", ev.get("Signature"));
     try jw.endObject();
     try jw.endObject();
+}
+
+/// Sysmon 19, 20, 21: WMI event filter, consumer, and the binding between them.
+fn mapSysmonWmi(alloc: std.mem.Allocator, jw: *Jw, ev: *const evtxml.Event) !void {
+    try sysmonUser(jw, ev.get("User"));
+    try jw.objectField("wmi");
+    try jw.beginObject();
+    try str(jw, "kind", ev.get("EventType"));
+    try str(jw, "operation", ev.get("Operation"));
+    try quoted(jw, "namespace", ev.get("EventNamespace"));
+    try quoted(jw, "name", ev.get("Name"));
+    try quoted(jw, "query", ev.get("Query"));
+    try str(jw, "type", ev.get("Type"));
+    // The consumer's command line or script, so it gets the same scrubbing.
+    if (ev.get("Destination")) |d| try commandLine(alloc, jw, "destination", unquote(d));
+    try quoted(jw, "consumer", ev.get("Consumer"));
+    try quoted(jw, "filter", ev.get("Filter"));
+    try jw.endObject();
+}
+
+/// Sysmon renders WMI strings as ` "text"`.
+fn unquote(v: []const u8) []const u8 {
+    const t = std.mem.trim(u8, v, " ");
+    return if (t.len >= 2 and t[0] == '"' and t[t.len - 1] == '"') t[1 .. t.len - 1] else t;
+}
+
+fn quoted(jw: *Jw, key: []const u8, value: ?[]const u8) !void {
+    try str(jw, key, unquote(value orelse return));
+}
+
+/// Sysmon 25: the process image was replaced or locked for access
+/// (hollowing, herpaderping).
+fn mapSysmon25(jw: *Jw, ev: *const evtxml.Event) !void {
+    try sysmonProcess(jw, ev);
+    try jw.objectField("tamper");
+    try jw.beginObject();
+    try str(jw, "type", ev.get("Type"));
+    try jw.endObject();
+}
+
+/// Sysmon 5: process terminated.
+fn mapSysmon5(jw: *Jw, ev: *const evtxml.Event) !void {
+    try sysmonProcess(jw, ev);
+}
+
+/// Sysmon 7: image loaded.
+fn mapSysmon7(jw: *Jw, ev: *const evtxml.Event) !void {
+    try sysmonProcess(jw, ev);
+    try loadedFile(jw, ev);
 }
 
 /// Sysmon 8: CreateRemoteThread.
@@ -640,6 +755,110 @@ fn mapSecurity4688(alloc: std.mem.Allocator, jw: *Jw, ev: *const evtxml.Event) !
     try hexOrInt(jw, "pid", ev.get("ProcessId"));
     try pathAsImage(jw, ev.get("ParentProcessName"));
     try jw.endObject();
+}
+
+/// Security 4719: the audit policy changed. `AuditPolicyChanges` holds message
+/// ids: %%8448 success removed, %%8449 success added, %%8450 failure removed,
+/// %%8451 failure added.
+fn mapSecurity4719(jw: *Jw, ev: *const evtxml.Event) !void {
+    try securityUser(jw, "user", ev, "SubjectUserName", "SubjectDomainName", "SubjectUserSid");
+    try jw.objectField("audit");
+    try jw.beginObject();
+    if (ev.get("SubcategoryGuid")) |guid| {
+        var lower: [64]u8 = undefined;
+        if (guid.len <= lower.len) try str(jw, "subcategory_guid", std.ascii.lowerString(&lower, guid));
+        if (auditSubcategory(guid)) |name| try str(jw, "subcategory", name);
+    }
+    const changes = ev.get("AuditPolicyChanges") orelse "";
+    try jw.objectField("success_removed");
+    try jw.write(std.mem.indexOf(u8, changes, "%%8448") != null);
+    try jw.objectField("failure_removed");
+    try jw.write(std.mem.indexOf(u8, changes, "%%8450") != null);
+    try jw.endObject();
+}
+
+/// Audit subcategories Tawny's Security channel depends on.
+fn auditSubcategory(guid: []const u8) ?[]const u8 {
+    const known = [_]struct { guid: []const u8, name: []const u8 }{
+        .{ .guid = "{0cce922b-69ae-11d9-bed3-505054503030}", .name = "process_creation" },
+        .{ .guid = "{0cce9215-69ae-11d9-bed3-505054503030}", .name = "logon" },
+        .{ .guid = "{0cce921b-69ae-11d9-bed3-505054503030}", .name = "special_logon" },
+    };
+    for (known) |k| if (std.ascii.eqlIgnoreCase(k.guid, guid)) return k.name;
+    return null;
+}
+
+/// Security 1102 and System 104: an event log was cleared.
+fn mapLogCleared(jw: *Jw, ev: *const evtxml.Event, log: ?[]const u8) !void {
+    try securityUser(jw, "user", ev, "SubjectUserName", "SubjectDomainName", "SubjectUserSid");
+    try jw.objectField("log");
+    try jw.beginObject();
+    try str(jw, "name", log);
+    try str(jw, "backup_path", ev.get("BackupPath"));
+    try jw.endObject();
+}
+
+/// Defender 5001, 5010, 5012 (protection off) and 5013 (tamper protection
+/// refused a change).
+fn mapDefenderState(jw: *Jw, ev: *const evtxml.Event) !void {
+    try jw.objectField("product");
+    try jw.beginObject();
+    try jw.objectField("name");
+    try jw.write(ev.get("Product Name") orelse "Microsoft Defender Antivirus");
+    try str(jw, "version", ev.get("Product Version"));
+    try jw.objectField("change");
+    try jw.write(switch (ev.event_id) {
+        5001 => "real_time_protection_disabled",
+        5010 => "malware_scanning_disabled",
+        5012 => "virus_scanning_disabled",
+        else => "change_blocked_by_tamper_protection",
+    });
+    try jw.objectField("protection_reduced");
+    try jw.write(ev.event_id != 5013);
+    try str(jw, "detail", ev.get("Value"));
+    try jw.endObject();
+}
+
+/// Code Integrity 3023 and 3077. Field names differ between the two events
+/// and between Windows releases, so each value has more than one name. The
+/// event is kept even when none of them is there: the refusal is the news.
+fn mapCodeIntegrity(jw: *Jw, ev: *const evtxml.Event) !void {
+    const path = firstOf(ev, &.{ "File Name", "FileNameBuffer", "FileName" });
+    const scenario = firstOf(ev, &.{ "SI Signing Scenario", "SiSigningScenario" });
+    const by_name = if (path) |p| std.ascii.endsWithIgnoreCase(p, ".sys") else false;
+    try jw.objectField("file");
+    try jw.beginObject();
+    try pathFields(jw, path);
+    try str(jw, "original_file_name", firstOf(ev, &.{ "OriginalFileName", "OriginalFileNameBuffer" }));
+    if (firstOf(ev, &.{"SHA256 Flat Hash"})) |h| {
+        var lower: [128]u8 = undefined;
+        if (!isEmptyValue(h) and h.len <= lower.len) {
+            try jw.objectField("hashes");
+            try jw.beginObject();
+            try str(jw, "sha256", std.ascii.lowerString(&lower, h));
+            try jw.endObject();
+        }
+    }
+    try jw.endObject();
+    if (firstOf(ev, &.{ "Process Name", "ProcessNameBuffer" })) |image| {
+        try jw.objectField("process");
+        try jw.beginObject();
+        try pathAsImage(jw, image);
+        try jw.endObject();
+    }
+    try jw.objectField("block");
+    try jw.beginObject();
+    try jw.objectField("driver");
+    // Scenario 0 is kernel mode; 3023 is only logged for drivers.
+    try jw.write(ev.event_id == 3023 or by_name or (scenario != null and std.mem.eql(u8, scenario.?, "0")));
+    try str(jw, "policy", firstOf(ev, &.{ "PolicyName", "PolicyNameBuffer" }));
+    try str(jw, "status", firstOf(ev, &.{"Status"}));
+    try jw.endObject();
+}
+
+fn firstOf(ev: *const evtxml.Event, names: []const []const u8) ?[]const u8 {
+    for (names) |n| if (ev.get(n)) |v| return v;
+    return null;
 }
 
 /// System 7045: a service was installed.
@@ -1183,12 +1402,16 @@ fn buildScriptBlockPayload(alloc: std.mem.Allocator, id: []const u8, p: *const S
 // ---------------------------------------------------------------------------
 // Channel health
 
-pub const ChannelState = enum { unknown, ok, missing, access_denied, silent, failed };
+pub const ChannelState = enum { unknown, ok, missing, access_denied, silent, stopped, failed };
 
 pub const Health = struct {
     state: [channels.len]ChannelState = @splat(.unknown),
     last_delivery: [channels.len]i64 = @splat(0),
     detail: [channels.len]u32 = @splat(0),
+    /// The Sysmon service was running and is not now. Until it is back,
+    /// records still arriving are its backlog and do not count as delivery.
+    sysmon_down: bool = false,
+    sysmon_was_running: bool = false,
 
     pub const Transition = struct {
         channel: usize,
@@ -1208,13 +1431,42 @@ pub const Health = struct {
     /// silence.
     pub fn tick(self: *Health, channel: usize, count: usize, now: i64) ?Transition {
         const s = self.state[channel];
-        if (s != .ok and s != .silent) return null;
-        if (count > 0) {
-            self.last_delivery[channel] = now;
-            return self.set(channel, .ok);
-        }
+        if (s != .ok and s != .silent and s != .stopped) return null;
+        if (count > 0) self.last_delivery[channel] = now;
+        if (s == .stopped and (count == 0 or self.sysmon_down)) return null;
+        if (count > 0) return self.set(channel, .ok);
         if (now - self.last_delivery[channel] >= channel_silence_seconds) return self.set(channel, .silent);
         return null;
+    }
+
+    /// Feed the Sysmon service state before each read. When a service that was
+    /// running stops, the channel is `stopped` at once and Security 4688 takes
+    /// over in the same tick, not after the 15 minute silence check. A service
+    /// never seen running (another service name, for example) changes nothing.
+    pub fn sysmonService(self: *Health, state: scm.ServiceState) ?Transition {
+        switch (state) {
+            .running => {
+                self.sysmon_was_running = true;
+                self.sysmon_down = false;
+                return null;
+            },
+            .stopped, .not_installed => {
+                if (!self.sysmon_was_running) return null;
+                self.sysmon_down = true;
+                const s = self.state[sysmonIndex()];
+                if (s != .ok and s != .silent) return null;
+                return self.set(sysmonIndex(), .stopped);
+            },
+            .other, .unknown => return null,
+        }
+    }
+
+    /// Status word for `agent_health.sensors`.
+    pub fn statusText(self: *const Health, channel: usize) []const u8 {
+        return switch (self.state[channel]) {
+            .ok => "running",
+            else => |s| @tagName(s),
+        };
     }
 
     /// Sysmon is delivering, so Security 4688 would duplicate Sysmon 1.
@@ -1334,11 +1586,11 @@ pub const Processor = struct {
             self.counters.emitted += out.items.len - before;
             return;
         }
-        if (source == .defender) {
+        if (source == .defender and ev.event_id == 5007) {
             // 5007: configuration changed. Only a new exclusion that covers a
             // Tawny path is reported, as agent_tamper.
             const payload = (try tamper.defenderExclusionPayload(self.allocator, ev.get("Old Value"), ev.get("New Value"))) orelse {
-                self.counters.dropped_unmapped += 1;
+                self.counters.ignored_defender += 1;
                 return;
             };
             errdefer self.allocator.free(payload);
@@ -1387,6 +1639,33 @@ pub const Processor = struct {
 
 const resubscribe_seconds: i64 = 60;
 
+/// One channel's line in `agent_health.sensors`, sent with every heartbeat so
+/// the server can tell a quiet channel from a wedged one.
+pub const SensorReport = struct {
+    /// Channel path, the same name `sensor_health` uses.
+    name: []const u8,
+    /// `sensor` id that payloads from this channel carry.
+    sensor: []const u8,
+    status: []const u8 = "unknown",
+    last_event_age_seconds: ?i64 = null,
+    events_dropped: u64 = 0,
+};
+
+pub fn sensorReports(health: *const Health, dropped: *const [channels.len]u64, now: i64) [channels.len]SensorReport {
+    var out: [channels.len]SensorReport = undefined;
+    for (channels, 0..) |ch, i| {
+        const last = health.last_delivery[i];
+        out[i] = .{
+            .name = ch.path,
+            .sensor = @tagName(ch.source),
+            .status = health.statusText(i),
+            .last_event_age_seconds = if (last == 0) null else @max(now - last, 0),
+            .events_dropped = dropped[i],
+        };
+    }
+    return out;
+}
+
 pub const Collector = if (builtin.target.os.tag == .windows) WindowsCollector else NullCollector;
 
 const NullCollector = struct {
@@ -1398,8 +1677,11 @@ const NullCollector = struct {
         return &.{};
     }
     pub fn commit(_: *NullCollector) void {}
-    pub fn noteQueueDrop(_: *NullCollector) void {}
+    pub fn noteQueueDrop(_: *NullCollector, _: ?u8) void {}
     pub fn setEntities(_: *NullCollector, _: *entity.Table) void {}
+    pub fn sensors(_: *const NullCollector) [channels.len]SensorReport {
+        return @splat(.{ .name = "", .sensor = "" });
+    }
 };
 
 const WindowsCollector = struct {
@@ -1411,6 +1693,8 @@ const WindowsCollector = struct {
     last_attempt: [channels.len]i64 = @splat(0),
     /// Channels with events read since the last commit.
     dirty: [channels.len]bool = @splat(false),
+    /// Events lost per channel since the agent started, for agent_health.
+    dropped: [channels.len]u64 = @splat(0),
 
     pub fn init(alloc: std.mem.Allocator, state_dir: []const u8) !WindowsCollector {
         return .{
@@ -1427,8 +1711,13 @@ const WindowsCollector = struct {
         self.allocator.free(self.state_dir);
     }
 
-    pub fn noteQueueDrop(self: *WindowsCollector) void {
+    pub fn noteQueueDrop(self: *WindowsCollector, channel: ?u8) void {
         self.processor.counters.dropped_queue += 1;
+        if (channel) |c| self.dropped[c] += 1;
+    }
+
+    pub fn sensors(self: *const WindowsCollector) [channels.len]SensorReport {
+        return sensorReports(&self.health, &self.dropped, iox.timestamp());
     }
 
     pub fn setEntities(self: *WindowsCollector, table: *entity.Table) void {
@@ -1450,6 +1739,10 @@ const WindowsCollector = struct {
             xml_list.deinit();
         }
 
+        // Before any read: a stopped Sysmon must not hide the 4688 records
+        // that the Security channel delivers in this same pass.
+        if (self.health.sysmonService(scm.sysmonState())) |t| try self.pushHealth(t, &out);
+
         for (channels, 0..) |ch, i| {
             if (self.subs[i] == null and now - self.last_attempt[i] >= resubscribe_seconds) {
                 self.last_attempt[i] = now;
@@ -1469,7 +1762,11 @@ const WindowsCollector = struct {
             };
             if (pulled.capped) self.processor.counters.capped_ticks += 1;
             if (pulled.count > 0) self.dirty[i] = true;
+            const lost = self.processor.counters.totalDropped();
+            const first = out.items.len;
             for (xml_list.items) |x| try self.processor.handleXml(x, now, &out);
+            for (out.items[first..]) |*it| it.channel = @intCast(i);
+            self.dropped[i] += self.processor.counters.totalDropped() - lost;
             if (self.health.tick(i, pulled.count, now)) |t| try self.pushHealth(t, &out);
         }
         try self.processor.flushExpired(now, &out);
@@ -2121,7 +2418,7 @@ test "queries, bookmark names and time parsing" {
     try std.testing.expectEqualStrings("*[System[(EventID=4104)]]", q);
     const q2 = try buildQuery(alloc, channels[2], 600000);
     defer alloc.free(q2);
-    try std.testing.expectEqualStrings("*[System[(EventID=7045) and TimeCreated[timediff(@SystemTime) <= 600000]]]", q2);
+    try std.testing.expectEqualStrings("*[System[(EventID=104 or EventID=7045) and TimeCreated[timediff(@SystemTime) <= 600000]]]", q2);
 
     const name = try bookmarkFileName(alloc, "Microsoft-Windows-Sysmon/Operational");
     defer alloc.free(name);
@@ -2238,5 +2535,122 @@ test "mapped Windows payloads match their schemas" {
         defer alloc.free(m.payload);
         try std.testing.expectEqualStrings(c.ty, m.event_type);
         try schema_check.expectValid(alloc, c.ty, m.payload);
+    }
+}
+
+test "driver, tamper, WMI and log events map to their types" {
+    const Case = struct { xml: []const u8, t: []const u8, path: []const u8, want: []const u8 };
+    const cases = [_]Case{
+        .{ .xml = samples.sysmon_4, .t = "sensor_change", .path = "change.state", .want = "Stopped" },
+        .{ .xml = samples.sysmon_16, .t = "sensor_change", .path = "change.configuration", .want = "C:\\Users\\Public\\empty.xml" },
+        .{ .xml = samples.sysmon_6, .t = "driver_load", .path = "file.signature.status", .want = "Expired" },
+        .{ .xml = samples.sysmon_19, .t = "wmi_event", .path = "wmi.name", .want = "Updater" },
+        .{ .xml = samples.sysmon_20, .t = "wmi_event", .path = "wmi.destination", .want = "powershell.exe -nop -w hidden -enc SQBFAFgA" },
+        .{ .xml = samples.sysmon_21, .t = "wmi_event", .path = "wmi.kind", .want = "WmiBindingEvent" },
+        .{ .xml = samples.sysmon_25, .t = "process_tamper", .path = "tamper.type", .want = "Image is replaced" },
+        .{ .xml = samples.security_1102, .t = "log_cleared", .path = "log.name", .want = "Security" },
+        .{ .xml = samples.system_104, .t = "log_cleared", .path = "log.name", .want = "Microsoft-Windows-Sysmon/Operational" },
+        .{ .xml = samples.security_4719, .t = "audit_policy_change", .path = "audit.subcategory", .want = "process_creation" },
+        .{ .xml = samples.defender_5001, .t = "security_product_change", .path = "product.change", .want = "real_time_protection_disabled" },
+        .{ .xml = samples.code_integrity_3077, .t = "code_integrity_block", .path = "file.name", .want = "rtcore64.sys" },
+        .{ .xml = samples.code_integrity_3023, .t = "code_integrity_block", .path = "file.name", .want = "gdrv.sys" },
+    };
+    for (cases) |c| {
+        const m = try mapSample(c.xml);
+        defer freeSample(m);
+        try std.testing.expectEqualStrings(c.t, m.event_type);
+        try expectStr(m.parsed.value, c.path, c.want);
+        try schema_check.expectValid(std.testing.allocator, c.t, m.raw);
+    }
+    const drv = try mapSample(samples.code_integrity_3023);
+    defer freeSample(drv);
+    try std.testing.expect(getPath(drv.parsed.value, "block.driver").?.bool);
+    const pol = try mapSample(samples.security_4719);
+    defer freeSample(pol);
+    try std.testing.expect(getPath(pol.parsed.value, "audit.success_removed").?.bool);
+    try std.testing.expect(!getPath(pol.parsed.value, "audit.failure_removed").?.bool);
+}
+
+test "Defender protection changes are events, unrelated 5007 changes are not drops" {
+    const alloc = std.testing.allocator;
+    var p = Processor.init(alloc);
+    defer p.deinit();
+    var out = std.array_list.Managed(Item).init(alloc);
+    defer freeItemList(&out);
+    try p.handleXml(samples.defender_5001, 1, &out);
+    try std.testing.expectEqual(@as(usize, 1), out.items.len);
+    try p.handleXml("<Event><System><EventID>5007</EventID><Channel>Microsoft-Windows-Windows Defender/Operational</Channel></System><EventData><Data Name='New Value'>HKLM\\SOFTWARE\\X = 0x1</Data></EventData></Event>", 1, &out);
+    try std.testing.expectEqual(@as(usize, 1), out.items.len);
+    try std.testing.expectEqual(@as(u64, 0), p.counters.totalDropped());
+    try std.testing.expectEqual(@as(u64, 1), p.counters.ignored_defender);
+}
+
+test "a stopped Sysmon service hands process starts to 4688 at once" {
+    var h: Health = .{};
+    const sysmon = sysmonIndex();
+    _ = h.subscribed(sysmon, .ok, 0, 100);
+    // Never seen running (another service name): delivery decides.
+    try std.testing.expect(h.sysmonService(.not_installed) == null);
+    try std.testing.expect(h.sysmonDelivering());
+    try std.testing.expect(h.sysmonService(.running) == null);
+    // An unreadable service manager is not a stop.
+    try std.testing.expect(h.sysmonService(.unknown) == null);
+    try std.testing.expect(h.sysmonDelivering());
+
+    const t = h.sysmonService(.stopped).?;
+    try std.testing.expectEqual(ChannelState.stopped, t.to);
+    try std.testing.expect(h.sysmonService(.stopped) == null);
+    try std.testing.expect(!h.sysmonDelivering());
+    try std.testing.expectEqualStrings("stopped", h.statusText(sysmon));
+    // Its backlog does not bring it back, and it does not turn silent.
+    try std.testing.expect(h.tick(sysmon, 40, 101) == null);
+    try std.testing.expect(h.tick(sysmon, 0, 101 + 2 * channel_silence_seconds) == null);
+    try std.testing.expect(!h.sysmonDelivering());
+
+    const alloc = std.testing.allocator;
+    const payload = try healthPayload(alloc, &h, t, .{});
+    defer alloc.free(payload);
+    try schema_check.expectValid(alloc, "sensor_health", payload);
+    try std.testing.expect(std.mem.indexOf(u8, payload, "\"process_start_source\":\"security_4688\"") != null);
+
+    // Back once the service runs and delivers.
+    try std.testing.expect(h.sysmonService(.running) == null);
+    try std.testing.expect(!h.sysmonDelivering());
+    try std.testing.expectEqual(ChannelState.ok, h.tick(sysmon, 1, 5000).?.to);
+    try std.testing.expect(h.sysmonDelivering());
+}
+
+test "every mapped field is in the sensor catalogue, and the other way round" {
+    const alloc = std.testing.allocator;
+    var seen = sensor_catalog.Seen.init(alloc);
+    defer seen.deinit();
+    var table = entity.Table.init(alloc, "00000000-0000-4000-8000-00000000f001", entity.nil_uuid, 64);
+    defer table.deinit();
+    inline for (comptime std.meta.declarations(samples)) |name| {
+        var p = Processor.init(alloc);
+        defer p.deinit();
+        p.entities = &table;
+        var out = std.array_list.Managed(Item).init(alloc);
+        defer freeItemList(&out);
+        try p.handleXml(@field(samples, name), 1, &out);
+        try p.blocks.flushAll(&out);
+        for (out.items) |it| try seen.note(it.event_type, it.payload);
+    }
+    for (channels) |ch| try seen.expectAll(@tagName(ch.source));
+}
+
+test "channel queries are accepted by the event log" {
+    if (builtin.target.os.tag != .windows) return error.SkipZigTest;
+    // Run every filter against a channel that is always there, so the Sysmon
+    // query is checked on hosts without Sysmon.
+    const alloc = std.testing.allocator;
+    for (channels) |ch| {
+        const q = try buildQuery(alloc, ch, 1000);
+        defer alloc.free(q);
+        var sub = eventlog.Subscription.open(alloc, "System", q, null, .oldest) catch |err| {
+            std.debug.print("query for {s} refused: {s} (win32 {d}): {s}\n", .{ ch.path, @errorName(err), eventlog.lastError(), q });
+            return err;
+        };
+        sub.deinit();
     }
 }

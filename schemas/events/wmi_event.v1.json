@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "wmi_event.v1.json",
+  "title": "A WMI event filter, consumer or binding changed",
+  "type": "object",
+  "required": [
+    "wmi"
+  ],
+  "properties": {
+    "sensor": {
+      "type": "string"
+    },
+    "user": {
+      "$ref": "common.v1.json#/$defs/user"
+    },
+    "wmi": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "consumer": {
+          "type": "string"
+        },
+        "filter": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

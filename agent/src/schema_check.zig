@@ -207,7 +207,9 @@ pub const schema_types = [_][]const u8{
     "process_start",          "process_exit",  "network_connect", "dns_query",
     "file_create",            "registry_set",  "user_logon",      "service_create",
     "powershell_script_block", "agent_health", "sensor_health",
-    "agent_tamper",
+    "agent_tamper",           "driver_load",   "process_tamper",  "code_integrity_block",
+    "log_cleared",            "audit_policy_change", "security_product_change",
+    "sensor_change",          "wmi_event",
 };
 
 test "golden payloads match their schemas" {

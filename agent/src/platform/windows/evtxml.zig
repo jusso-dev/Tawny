@@ -2,7 +2,7 @@
 //!
 //! Pure code with no Windows calls, so its tests run on every host. It pulls
 //! the `System` fields the collector needs plus every `EventData/Data[@Name]`
-//! into a flat list. It is not a general XML parser: it relies on the fixed
+//! (or the leaves of `UserData`, which log-cleared events use) into a flat list. It is not a general XML parser: it relies on the fixed
 //! shape the Windows event log renders (no DTDs, no namespaces on children,
 //! attributes quoted with ' or ").
 const std = @import("std");
@@ -111,6 +111,20 @@ pub fn parse(alloc: std.mem.Allocator, xml: []const u8) ParseError!Event {
             errdefer alloc.free(value);
             try fields.append(.{ .name = name, .value = value });
         }
+    } else if (findElement(after_system, "UserData")) |data_el| {
+        // Provider-defined shape (log cleared, Security 1102 and System 104):
+        // `UserData/<Wrapper>/<Field>text</Field>`. Each leaf is a field.
+        const wrapper = nextElement(data_el.inner orelse "") orelse Child{};
+        var rest = wrapper.inner orelse "";
+        while (fields.items.len < max_fields) {
+            const el = nextElement(rest) orelse break;
+            rest = rest[el.end..];
+            const name = try alloc.dupe(u8, el.name);
+            errdefer alloc.free(name);
+            const value = try unescape(alloc, trimText(el.inner orelse ""));
+            errdefer alloc.free(value);
+            try fields.append(.{ .name = name, .value = value });
+        }
     }
     ev.fields = try fields.toOwnedSlice();
     return ev;
@@ -155,6 +169,30 @@ fn findElement(xml: []const u8, name: []const u8) ?Element {
         const close_tag = std.fmt.bufPrint(&close_buf, "</{s}>", .{name}) catch return null;
         const close = std.mem.indexOfPos(u8, xml, content_start, close_tag) orelse return null;
         return .{ .attrs = attrs, .inner = xml[content_start..close], .end = close + close_tag.len };
+    }
+    return null;
+}
+
+const Child = struct {
+    name: []const u8 = "",
+    inner: ?[]const u8 = null,
+    end: usize = 0,
+};
+
+/// Next element in `xml`, whatever its name. A namespace prefix is dropped
+/// from the name.
+fn nextElement(xml: []const u8) ?Child {
+    var pos: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, xml, pos, '<')) |lt| {
+        pos = lt + 1;
+        if (pos >= xml.len) return null;
+        if (!std.ascii.isAlphabetic(xml[pos]) and xml[pos] != '_') continue;
+        var name_end = pos;
+        while (name_end < xml.len and std.mem.indexOfScalar(u8, " \t\r\n/>", xml[name_end]) == null) name_end += 1;
+        const full = xml[pos..name_end];
+        const el = findElement(xml[lt..], full) orelse return null;
+        const name = if (std.mem.indexOfScalar(u8, full, ':')) |colon| full[colon + 1 ..] else full;
+        return .{ .name = name, .inner = el.inner, .end = lt + el.end };
     }
     return null;
 }
@@ -288,6 +326,19 @@ pub const samples = struct {
     pub const powershell_4104_part1 = @embedFile("testdata/powershell_4104_part1.xml");
     pub const powershell_4104_part2 = @embedFile("testdata/powershell_4104_part2.xml");
     pub const powershell_4104_single = @embedFile("testdata/powershell_4104_single.xml");
+    pub const sysmon_4 = @embedFile("testdata/sysmon_4_service_state.xml");
+    pub const sysmon_6 = @embedFile("testdata/sysmon_6_driver_load.xml");
+    pub const sysmon_16 = @embedFile("testdata/sysmon_16_config_change.xml");
+    pub const sysmon_19 = @embedFile("testdata/sysmon_19_wmi_filter.xml");
+    pub const sysmon_20 = @embedFile("testdata/sysmon_20_wmi_consumer.xml");
+    pub const sysmon_21 = @embedFile("testdata/sysmon_21_wmi_binding.xml");
+    pub const sysmon_25 = @embedFile("testdata/sysmon_25_process_tampering.xml");
+    pub const security_1102 = @embedFile("testdata/security_1102_log_cleared.xml");
+    pub const security_4719 = @embedFile("testdata/security_4719_audit_policy.xml");
+    pub const system_104 = @embedFile("testdata/system_104_log_cleared.xml");
+    pub const defender_5001 = @embedFile("testdata/defender_5001_rtp_disabled.xml");
+    pub const code_integrity_3077 = @embedFile("testdata/code_integrity_3077_block.xml");
+    pub const code_integrity_3023 = @embedFile("testdata/code_integrity_3023_driver_block.xml");
 };
 
 test "every sample parses with its event id, record id and channel" {
@@ -315,6 +366,19 @@ test "every sample parses with its event id, record id and channel" {
         .{ .xml = samples.powershell_4104_part1, .id = 4104, .channel = "Microsoft-Windows-PowerShell/Operational" },
         .{ .xml = samples.powershell_4104_part2, .id = 4104, .channel = "Microsoft-Windows-PowerShell/Operational" },
         .{ .xml = samples.powershell_4104_single, .id = 4104, .channel = "Microsoft-Windows-PowerShell/Operational" },
+        .{ .xml = samples.sysmon_4, .id = 4, .channel = sysmon },
+        .{ .xml = samples.sysmon_6, .id = 6, .channel = sysmon },
+        .{ .xml = samples.sysmon_16, .id = 16, .channel = sysmon },
+        .{ .xml = samples.sysmon_19, .id = 19, .channel = sysmon },
+        .{ .xml = samples.sysmon_20, .id = 20, .channel = sysmon },
+        .{ .xml = samples.sysmon_21, .id = 21, .channel = sysmon },
+        .{ .xml = samples.sysmon_25, .id = 25, .channel = sysmon },
+        .{ .xml = samples.security_1102, .id = 1102, .channel = "Security" },
+        .{ .xml = samples.security_4719, .id = 4719, .channel = "Security" },
+        .{ .xml = samples.system_104, .id = 104, .channel = "System" },
+        .{ .xml = samples.defender_5001, .id = 5001, .channel = "Microsoft-Windows-Windows Defender/Operational" },
+        .{ .xml = samples.code_integrity_3077, .id = 3077, .channel = "Microsoft-Windows-CodeIntegrity/Operational" },
+        .{ .xml = samples.code_integrity_3023, .id = 3023, .channel = "Microsoft-Windows-CodeIntegrity/Operational" },
     };
     for (cases) |c| {
         var ev = try parse(std.testing.allocator, c.xml);
@@ -352,6 +416,27 @@ test "qualifiers on EventID and empty Data elements are handled" {
     var ps = try parse(std.testing.allocator, samples.powershell_4104_part2);
     defer ps.deinit();
     try std.testing.expectEqualStrings("", ps.get("Path").?);
+}
+
+test "UserData leaves are read when there is no EventData" {
+    var ev = try parse(std.testing.allocator, samples.security_1102);
+    defer ev.deinit();
+    try std.testing.expectEqualStrings("runneradmin", ev.get("SubjectUserName").?);
+    try std.testing.expectEqualStrings("0x3e7a1", ev.get("SubjectLogonId").?);
+    var sys = try parse(std.testing.allocator, samples.system_104);
+    defer sys.deinit();
+    try std.testing.expectEqualStrings("Microsoft-Windows-Sysmon/Operational", sys.get("Channel").?);
+    try std.testing.expectEqualStrings("", sys.get("BackupPath").?);
+    // Prefixed names, an empty wrapper and cut-off input stay safe.
+    var pre = try parse(std.testing.allocator, "<Event><System><EventID>4</EventID></System><UserData><a:W><a:X>1&amp;2</a:X></a:W></UserData></Event>");
+    defer pre.deinit();
+    try std.testing.expectEqualStrings("1&2", pre.get("X").?);
+    var none = try parse(std.testing.allocator, "<Event><System><EventID>4</EventID></System><UserData></UserData></Event>");
+    defer none.deinit();
+    try std.testing.expectEqual(@as(usize, 0), none.fields.len);
+    var cut = try parse(std.testing.allocator, "<Event><System><EventID>4</EventID></System><UserData><W><X>1</X><Y>2</W></UserData>");
+    defer cut.deinit();
+    try std.testing.expectEqual(@as(usize, 1), cut.fields.len);
 }
 
 test "entities in data values are decoded" {

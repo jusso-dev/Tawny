@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "process_tamper.v1.json",
+  "title": "A process image was replaced or locked (hollowing, herpaderping)",
+  "type": "object",
+  "required": [
+    "process",
+    "tamper"
+  ],
+  "properties": {
+    "sensor": {
+      "type": "string"
+    },
+    "process": {
+      "$ref": "common.v1.json#/$defs/process"
+    },
+    "tamper": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sensor_change.v1.json",
+  "title": "A sensor Tawny reads was started, stopped or reconfigured",
+  "type": "object",
+  "required": [
+    "sensor",
+    "change"
+  ],
+  "properties": {
+    "sensor": {
+      "type": "string"
+    },
+    "change": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "service_state",
+            "configuration"
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "schema_version": {
+          "type": "string"
+        },
+        "configuration": {
+          "type": "string"
+        },
+        "configuration_hash": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

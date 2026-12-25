@@ -1,0 +1,14 @@
+{
+  "sensor": "system",
+  "channel": "System",
+  "event_id": 104,
+  "record_id": 5120,
+  "ts": "2026-11-09T01:25:01.1000000Z",
+  "user": {
+    "name": "runneradmin",
+    "domain": "WIN-TAWNY01"
+  },
+  "log": {
+    "name": "Microsoft-Windows-Sysmon/Operational"
+  }
+}

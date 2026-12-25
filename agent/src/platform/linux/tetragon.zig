@@ -285,6 +285,7 @@ test "tetragon export lines map to v2 events with entity ids" {
     for (want, got.items) |w, l| {
         try testing.expectEqualStrings(w, l.mapped.event_type);
         try @import("../../schema_check.zig").expectValid(alloc, l.mapped.event_type, l.mapped.payload);
+        try @import("../../sensor_catalog.zig").expectListed(alloc, "tetragon", l.mapped.event_type, l.mapped.payload);
     }
     const start = entity.parseIso("2026-11-10T01:00:00.123456789Z").?;
     const child = table.idFor(4242, start);

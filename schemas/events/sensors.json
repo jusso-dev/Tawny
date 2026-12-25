@@ -1,0 +1,216 @@
+{
+ "description": "Which payload fields each sensor fills, by event type. `sensor` in a payload is one of these ids. Agent tests check shipping sensors against what the mappers send. `enrich` lists fields a planned sensor does not supply and the agent would have to add. A `profile` is what one host runs; for each event type its first listed sensor that sends it is the source.",
+ "sensors": [
+  {
+   "id": "sysmon",
+   "label": "Sysmon",
+   "platform": "windows",
+   "status": "shipping",
+   "channel": "Microsoft-Windows-Sysmon/Operational",
+   "events": {
+    "dns_query": ["dns.answers", "dns.query", "dns.status", "process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "qname", "rule_name"],
+    "driver_load": ["file.extension", "file.hashes.imphash", "file.hashes.md5", "file.hashes.sha1", "file.hashes.sha256", "file.name", "file.path", "file.signature.signed", "file.signature.signer", "file.signature.status", "rule_name"],
+    "file_create": ["file.creation_time", "file.extension", "file.name", "file.path", "process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "rule_name"],
+    "file_delete": ["archived", "file.extension", "file.hashes.sha256", "file.is_executable", "file.name", "file.path", "process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "rule_name"],
+    "image_load": ["file.company", "file.extension", "file.hashes.sha256", "file.name", "file.original_file_name", "file.path", "file.signature.signed", "file.signature.signer", "file.signature.status", "process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "rule_name"],
+    "network_connect": ["network.direction", "network.dst_ip", "network.dst_port", "network.dst_port_name", "network.ipv6", "network.protocol", "network.src_ip", "network.src_port", "process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "rule_name"],
+    "process_access": ["call_trace", "granted_access", "process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.thread_id", "process.user.domain", "process.user.name", "rule_name", "target.entity_id", "target.guid", "target.image", "target.name", "target.pid", "target.user.domain", "target.user.name"],
+    "process_exit": ["process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "rule_name"],
+    "process_start": ["parent.command_line", "parent.entity_id", "parent.guid", "parent.image", "parent.name", "parent.pid", "parent.user.domain", "parent.user.name", "process.command_line", "process.company", "process.cwd", "process.description", "process.entity_id", "process.file_version", "process.guid", "process.hashes.imphash", "process.hashes.md5", "process.hashes.sha1", "process.hashes.sha256", "process.image", "process.integrity_level", "process.logon_id", "process.name", "process.original_file_name", "process.pid", "process.product", "process.session_id", "process.start_time", "process.user.domain", "process.user.name", "rule_name"],
+    "process_tamper": ["process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "rule_name", "tamper.type"],
+    "registry_create": ["process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "registry.key", "registry.operation", "rule_name"],
+    "registry_rename": ["process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "registry.key", "registry.new_name", "registry.operation", "rule_name"],
+    "registry_set": ["process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "registry.data", "registry.key", "registry.operation", "registry.value_name", "rule_name"],
+    "remote_thread": ["process.entity_id", "process.guid", "process.image", "process.name", "process.pid", "process.user.domain", "process.user.name", "rule_name", "target.entity_id", "target.guid", "target.image", "target.name", "target.pid", "target.user.domain", "target.user.name", "thread.id", "thread.start_address"],
+    "sensor_change": ["change.configuration", "change.configuration_hash", "change.kind", "change.schema_version", "change.state", "change.version"],
+    "wmi_event": ["rule_name", "user.domain", "user.name", "wmi.consumer", "wmi.destination", "wmi.filter", "wmi.kind", "wmi.name", "wmi.namespace", "wmi.operation", "wmi.query", "wmi.type"]
+   }
+  },
+  {
+   "id": "security",
+   "label": "Security event log",
+   "platform": "windows",
+   "status": "shipping",
+   "channel": "Security",
+   "events": {
+    "audit_policy_change": ["audit.failure_removed", "audit.subcategory", "audit.subcategory_guid", "audit.success_removed", "user.domain", "user.name", "user.sid"],
+    "log_cleared": ["log.name", "user.domain", "user.name", "user.sid"],
+    "process_start": ["parent.entity_id", "parent.image", "parent.name", "parent.pid", "process.command_line", "process.elevated", "process.elevation_type", "process.entity_id", "process.image", "process.integrity_level", "process.logon_id", "process.name", "process.pid", "process.start_time", "process.user.domain", "process.user.name", "process.user.sid"],
+    "special_privileges": ["logon.id", "privileges", "user.domain", "user.name", "user.sid"],
+    "user_logon": ["logon.auth_package", "logon.elevated", "logon.id", "logon.process", "logon.type", "logon.type_name", "logon.workstation", "network.src_ip", "process.image", "process.name", "process.pid", "subject.domain", "subject.name", "subject.sid", "user.domain", "user.name", "user.sid"],
+    "user_logon_failed": ["logon.auth_package", "logon.failure_reason", "logon.process", "logon.status", "logon.sub_status", "logon.type", "logon.type_name", "logon.workstation", "network.src_ip", "network.src_port", "user.name"]
+   }
+  },
+  {
+   "id": "system",
+   "label": "System event log",
+   "platform": "windows",
+   "status": "shipping",
+   "channel": "System",
+   "events": {
+    "log_cleared": ["log.name", "user.domain", "user.name"],
+    "service_create": ["service.account", "service.image_path", "service.name", "service.start_type", "service.type", "user.sid"]
+   }
+  },
+  {
+   "id": "powershell",
+   "label": "PowerShell event log",
+   "platform": "windows",
+   "status": "shipping",
+   "channel": "Microsoft-Windows-PowerShell/Operational",
+   "events": {
+    "powershell_script_block": ["process.pid", "script_block.complete", "script_block.id", "script_block.parts_received", "script_block.parts_total", "script_block.path", "script_block.text", "script_block.truncated", "user.sid"]
+   }
+  },
+  {
+   "id": "defender",
+   "label": "Microsoft Defender event log",
+   "platform": "windows",
+   "status": "shipping",
+   "channel": "Microsoft-Windows-Windows Defender/Operational",
+   "events": {
+    "security_product_change": ["product.change", "product.name", "product.protection_reduced", "product.version"]
+   }
+  },
+  {
+   "id": "code_integrity",
+   "label": "Code Integrity event log",
+   "platform": "windows",
+   "status": "shipping",
+   "channel": "Microsoft-Windows-CodeIntegrity/Operational",
+   "events": {
+    "code_integrity_block": ["block.driver", "block.policy", "block.status", "file.extension", "file.hashes.sha256", "file.name", "file.original_file_name", "file.path", "process.image", "process.name"]
+   }
+  },
+  {
+   "id": "linux_audit",
+   "label": "Linux audit",
+   "platform": "linux",
+   "status": "shipping",
+   "events": {
+    "process_start": ["parent.entity_id", "parent.pid", "process.command_line", "process.cwd", "process.entity_id", "process.hashes.sha256", "process.image", "process.name", "process.pid", "process.start_time", "process.user.uid"],
+    "process_exit": ["end_time", "process.entity_id", "process.image", "process.name", "process.pid"],
+    "network_connect": ["network.direction", "network.dst_ip", "network.dst_port", "process.entity_id", "process.image", "process.name", "process.pid", "process.user.uid"],
+    "file_create": ["file.extension", "file.name", "file.path", "process.entity_id", "process.image", "process.name", "process.pid", "process.user.uid"]
+   }
+  },
+  {
+   "id": "tetragon",
+   "label": "Tetragon",
+   "platform": "linux",
+   "status": "shipping",
+   "events": {
+    "process_start": ["parent.entity_id", "parent.image", "parent.name", "parent.pid", "process.command_line", "process.cwd", "process.entity_id", "process.image", "process.name", "process.pid", "process.start_time", "process.user.uid"],
+    "network_connect": ["network.direction", "network.dst_ip", "network.dst_port", "network.protocol", "network.src_ip", "network.src_port", "process.entity_id", "process.image", "process.name", "process.pid"],
+    "process_exit": ["end_time", "process.entity_id", "process.image", "process.name", "process.pid"]
+   }
+  },
+  {
+   "id": "proc_poller",
+   "label": "/proc poller",
+   "platform": "linux",
+   "status": "shipping",
+   "events": {
+    "process_start": ["parent.entity_id", "parent.pid", "process.command_line", "process.entity_id", "process.hashes.sha256", "process.image", "process.name", "process.pid", "process.start_time", "process.user.uid"],
+    "process_exit": ["end_time", "process.entity_id", "process.pid"]
+   }
+  },
+  {
+   "id": "libproc",
+   "label": "libproc poller",
+   "platform": "macos",
+   "status": "shipping",
+   "events": {
+    "process_start": ["parent.entity_id", "parent.pid", "process.command_line", "process.entity_id", "process.hashes.sha256", "process.image", "process.name", "process.pid", "process.start_time", "process.user.uid"],
+    "process_exit": ["end_time", "process.entity_id", "process.pid"]
+   }
+  },
+  {
+   "id": "wesp",
+   "label": "Windows endpoint security platform",
+   "platform": "windows",
+   "status": "planned",
+   "note": "Not built. Fields come from the public API reference (preview, 2026-11-17), not from a running client. driver_load covers boot-start drivers only.",
+   "source": "https://learn.microsoft.com/en-us/windows/win32/wesp/wesp-api-reference",
+   "events": {
+    "driver_load": ["file.extension", "file.hashes.sha256", "file.name", "file.path", "file.signature.signer"],
+    "file_create": ["file.creation_time", "file.extension", "file.name", "file.path", "process.image", "process.name", "process.pid", "process.user.sid"],
+    "file_delete": ["file.extension", "file.name", "file.path", "process.image", "process.name", "process.pid", "process.user.sid"],
+    "image_load": ["file.extension", "file.name", "file.path", "process.image", "process.name", "process.pid", "process.user.sid"],
+    "process_access": ["granted_access", "process.image", "process.name", "process.pid", "process.thread_id", "process.user.sid", "target.image", "target.name", "target.pid", "target.user.sid"],
+    "process_exit": ["end_time", "process.image", "process.name", "process.pid", "process.user.sid"],
+    "process_start": ["parent.command_line", "parent.image", "parent.name", "parent.pid", "parent.user.sid", "process.command_line", "process.elevated", "process.elevation_type", "process.image", "process.integrity_level", "process.name", "process.pid", "process.session_id", "process.start_time", "process.user.sid"],
+    "registry_create": ["process.image", "process.name", "process.pid", "process.user.sid", "registry.key"],
+    "registry_delete": ["process.image", "process.name", "process.pid", "process.user.sid", "registry.key", "registry.value_name"],
+    "registry_rename": ["process.image", "process.name", "process.pid", "process.user.sid", "registry.key", "registry.new_name"],
+    "registry_set": ["process.image", "process.name", "process.pid", "process.user.sid", "registry.data", "registry.key", "registry.value_name", "registry.value_type"],
+    "remote_thread": ["process.image", "process.name", "process.pid", "process.user.sid", "target.image", "target.name", "target.pid", "target.user.sid", "thread.id", "thread.start_address", "thread.start_module"]
+   },
+   "enrich": {
+    "driver_load": ["file.hashes.imphash", "file.hashes.md5", "file.hashes.sha1", "file.signature.signed", "file.signature.status"],
+    "file_create": ["process.entity_id", "process.user.domain", "process.user.name"],
+    "file_delete": ["process.entity_id", "process.user.domain", "process.user.name"],
+    "image_load": ["file.company", "file.hashes.imphash", "file.hashes.md5", "file.hashes.sha1", "file.hashes.sha256", "file.original_file_name", "file.signature.signed", "file.signature.signer", "file.signature.status", "process.entity_id", "process.user.domain", "process.user.name"],
+    "process_access": ["process.entity_id", "process.user.domain", "process.user.name", "target.entity_id", "target.user.domain", "target.user.name"],
+    "process_exit": ["process.entity_id", "process.user.domain", "process.user.name"],
+    "process_start": ["parent.entity_id", "parent.user.domain", "parent.user.name", "process.company", "process.description", "process.entity_id", "process.file_version", "process.hashes.imphash", "process.hashes.md5", "process.hashes.sha1", "process.hashes.sha256", "process.original_file_name", "process.product", "process.user.domain", "process.user.name"],
+    "registry_create": ["process.entity_id", "process.user.domain", "process.user.name", "registry.operation"],
+    "registry_delete": ["process.entity_id", "process.user.domain", "process.user.name", "registry.operation"],
+    "registry_rename": ["process.entity_id", "process.user.domain", "process.user.name", "registry.operation"],
+    "registry_set": ["process.entity_id", "process.user.domain", "process.user.name", "registry.operation"],
+    "remote_thread": ["process.entity_id", "process.user.domain", "process.user.name", "target.entity_id", "target.user.domain", "target.user.name"]
+   }
+  }
+ ],
+ "profiles": [
+  {
+   "id": "windows_sysmon",
+   "label": "Windows with Sysmon",
+   "platform": "windows",
+   "status": "shipping",
+   "sensors": ["sysmon", "security", "system", "powershell", "defender", "code_integrity"]
+  },
+  {
+   "id": "windows_eventlog",
+   "label": "Windows without Sysmon",
+   "platform": "windows",
+   "status": "shipping",
+   "sensors": ["security", "system", "powershell", "defender", "code_integrity"]
+  },
+  {
+   "id": "windows_wesp",
+   "label": "Windows 11 with WESP",
+   "platform": "windows",
+   "status": "planned",
+   "sensors": ["wesp", "security", "system", "powershell", "defender", "code_integrity"]
+  },
+  {
+   "id": "linux_audit",
+   "label": "Linux with audit",
+   "platform": "linux",
+   "status": "shipping",
+   "sensors": ["linux_audit"]
+  },
+  {
+   "id": "linux_tetragon",
+   "label": "Linux with Tetragon",
+   "platform": "linux",
+   "status": "shipping",
+   "sensors": ["tetragon"]
+  },
+  {
+   "id": "linux_poller",
+   "label": "Linux without a kernel sensor",
+   "platform": "linux",
+   "status": "shipping",
+   "sensors": ["proc_poller"]
+  },
+  {
+   "id": "macos",
+   "label": "macOS",
+   "platform": "macos",
+   "status": "shipping",
+   "sensors": ["libproc"]
+  }
+ ]
+}

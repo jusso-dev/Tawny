@@ -56,11 +56,16 @@ pub fn fromCurrentState(state: u32) ServiceState {
     };
 }
 
-/// Sysmon installs as `Sysmon64` on 64-bit Windows and `Sysmon` otherwise.
+/// Sysmon's service is named after its executable: `Sysmon64` on x64,
+/// `Sysmon64a` on ARM64 (install.ps1 installs that one there), else `Sysmon`.
+pub const sysmon_service_names = [_][]const u8{ "Sysmon64", "Sysmon64a", "Sysmon" };
+
 pub fn sysmonState() ServiceState {
-    const a = serviceState("Sysmon64");
-    if (a != .not_installed) return a;
-    return serviceState("Sysmon");
+    inline for (sysmon_service_names) |name| {
+        const s = serviceState(name);
+        if (s != .not_installed) return s;
+    }
+    return .not_installed;
 }
 
 test "winsvc constants match windows-rs" {

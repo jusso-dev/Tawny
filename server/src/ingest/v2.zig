@@ -130,6 +130,22 @@ pub fn checkData(event_type: []const u8, d: std.json.Value) ?[]const u8 {
     if (eq(u8, event_type, "agent_health")) {
         return if (get(d, "sensor_version") != null and get(d, "buffer_depth") != null and get(d, "uptime_seconds") != null) null else "agent_health fields are required.";
     }
+    // Objects the agent always writes. Values inside them can be missing
+    // when Windows leaves them out, and that must not refuse the batch.
+    const objects = [_]struct { t: []const u8, need: []const []const u8 }{
+        .{ .t = "driver_load", .need = &.{"file"} },
+        .{ .t = "process_tamper", .need = &.{ "process", "tamper" } },
+        .{ .t = "code_integrity_block", .need = &.{ "file", "block" } },
+        .{ .t = "log_cleared", .need = &.{"log"} },
+        .{ .t = "audit_policy_change", .need = &.{"audit"} },
+        .{ .t = "security_product_change", .need = &.{"product"} },
+        .{ .t = "sensor_change", .need = &.{"change"} },
+        .{ .t = "wmi_event", .need = &.{"wmi"} },
+    };
+    for (objects) |o| if (eq(u8, event_type, o.t)) {
+        for (o.need) |n| if (!needObject(d, n)) return "a required object is missing.";
+        return null;
+    };
     if (eq(u8, event_type, "agent_tamper")) return if (needString(d, "check") and needString(d, "detail")) null else "check and detail are required.";
     return null;
 }

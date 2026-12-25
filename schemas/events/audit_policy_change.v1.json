@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "audit_policy_change.v1.json",
+  "title": "The Windows audit policy changed",
+  "type": "object",
+  "required": [
+    "audit"
+  ],
+  "properties": {
+    "sensor": {
+      "type": "string"
+    },
+    "user": {
+      "$ref": "common.v1.json#/$defs/user"
+    },
+    "audit": {
+      "type": "object",
+      "required": [
+        "success_removed",
+        "failure_removed"
+      ],
+      "properties": {
+        "subcategory_guid": {
+          "type": "string"
+        },
+        "subcategory": {
+          "enum": [
+            "process_creation",
+            "logon",
+            "special_logon"
+          ]
+        },
+        "success_removed": {
+          "type": "boolean"
+        },
+        "failure_removed": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

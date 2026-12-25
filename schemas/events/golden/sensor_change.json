@@ -1,0 +1,12 @@
+{
+  "sensor": "sysmon",
+  "channel": "Microsoft-Windows-Sysmon/Operational",
+  "event_id": 16,
+  "record_id": 48302,
+  "ts": "2026-11-09T01:22:00.1000000Z",
+  "change": {
+    "kind": "configuration",
+    "configuration": "C:\\Users\\Public\\empty.xml",
+    "configuration_hash": "SHA256=9F2C1D0E5B7A4C3D8E6F1A2B3C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F"
+  }
+}

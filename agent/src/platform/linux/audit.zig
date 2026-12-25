@@ -1469,7 +1469,11 @@ test "netlink capture joins by serial and maps to v2 events with entity ids" {
     try testing.expectEqualStrings("network_connect", got.items[1].event_type);
     try testing.expectEqualStrings("network_connect", got.items[2].event_type);
     try testing.expectEqualStrings("process_exit", got.items[3].event_type);
-    for (got.items) |m| try @import("../../schema_check.zig").expectValid(alloc, m.event_type, m.payload);
+    for (got.items) |m| {
+        try @import("../../schema_check.zig").expectValid(alloc, m.event_type, m.payload);
+        try @import("../../sensor_catalog.zig").expectListed(alloc, "linux_audit", m.event_type, m.payload);
+        try @import("../../sensor_catalog.zig").expectListed(alloc, "linux_audit", m.event_type, m.payload);
+    }
 
     const start = got.items[0].payload;
     const child_id = table.idFor(4242, 1731200000 * entity.ticks_per_second + 123 * entity.ticks_per_ms);

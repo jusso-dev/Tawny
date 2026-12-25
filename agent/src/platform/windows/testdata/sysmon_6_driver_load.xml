@@ -1,0 +1,9 @@
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-Sysmon' Guid='{5770385f-c22a-43e0-bf4c-06f5698ffbd9}'/><EventID>6</EventID><Version>4</Version><Level>4</Level><Task>0</Task><Opcode>0</Opcode><Keywords>0x8000000000000000</Keywords><TimeCreated SystemTime='2026-11-09T01:21:00.1000000Z'/><EventRecordID>48301</EventRecordID><Correlation/><Execution ProcessID='3120' ThreadID='4012'/><Channel>Microsoft-Windows-Sysmon/Operational</Channel><Computer>WIN-TAWNY01</Computer><Security UserID='S-1-5-18'/></System><EventData>
+<Data Name='RuleName'>-</Data>
+<Data Name='UtcTime'>2026-11-09 01:21:00.098</Data>
+<Data Name='ImageLoaded'>C:\Users\runneradmin\AppData\Local\Temp\rtcore64.sys</Data>
+<Data Name='Hashes'>SHA1=F6F11AD2CD2B0CF95ED42324876BEE1D83E01775,MD5=2D8E4F38B36C334D0A32A7324832501D,SHA256=01AA278B07B58DC46C84BD0B1B5C8E9EE4E62EA0BF7A695862444AF32E87F1FD,IMPHASH=538E5E595C61D2EA8DEFB7B047784734</Data>
+<Data Name='Signed'>true</Data>
+<Data Name='Signature'>MICRO-STAR INTERNATIONAL CO., LTD.</Data>
+<Data Name='SignatureStatus'>Expired</Data>
+</EventData></Event>

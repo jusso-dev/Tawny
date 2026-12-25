@@ -57,12 +57,22 @@
               "silent",
               "failed",
               "missing",
-              "unknown"
+              "unknown",
+              "access_denied"
             ]
           },
           "last_event_age_seconds": {
             "type": "integer",
             "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "description": "`sensor` id its events carry (sensors.json), or the active Linux kernel source."
+          },
+          "events_dropped": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Events lost since the agent started."
           }
         }
       }
@@ -106,6 +116,31 @@
         },
         "reason": {
           "type": "string"
+        }
+      }
+    },
+    "platform": {
+      "type": "object",
+      "description": "Host facts, read again for every heartbeat.",
+      "required": [
+        "os_version"
+      ],
+      "properties": {
+        "os_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "product_type": {
+          "enum": [
+            "workstation",
+            "domain_controller",
+            "server"
+          ]
+        },
+        "wesp_runtime": {
+          "type": "boolean",
+          "description": "espclient.dll and wesp.sys are on disk. Not a sign that Tawny uses them."
         }
       }
     }

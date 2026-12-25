@@ -27,6 +27,7 @@ const iox = @import("io_compat.zig");
 const lifecycle = @import("lifecycle.zig");
 const tamper = @import("tamper.zig");
 const updater = @import("updater.zig");
+const platform_version = @import("platform/version.zig");
 const windows_service = if (builtin.target.os.tag == .windows) @import("platform/windows/service.zig") else struct {};
 
 const AGENT_VERSION = "0.1.0";
@@ -41,6 +42,9 @@ pub fn main(init: std.process.Init) !void {
     }
     if (args.len >= 2 and std.mem.eql(u8, args[1], "--eventlog-dump")) {
         return windows_events.dumpCommand(alloc, args[2..]);
+    }
+    if (args.len == 2 and std.mem.eql(u8, args[1], "--platform-info")) {
+        return platform_version.dumpCommand(alloc);
     }
     if (args.len >= 2 and std.mem.eql(u8, args[1], "--linux-sensor-dump")) {
         return linux_sensor.dumpCommand(alloc, args[2..]);
@@ -283,7 +287,10 @@ fn runAgent(alloc: std.mem.Allocator) anyerror!void {
         if (heartbeat_timer.read() / std.time.ns_per_s >= cfg.heartbeat_interval_seconds) {
             heartbeat_timer.reset();
             const uptime: i64 = @intCast(iox.timestamp() - start_time);
-            const sensors = sensorStatus(&kernel_sensor);
+            const sensors = sensorStatus(&kernel_sensor, &eventlog);
+            // Read each time: hotpatching moves the revision without a restart.
+            const platform: ?platform_version.PlatformInfo = platform_version.platformInfo(alloc) catch null;
+            defer if (platform) |p| p.deinit(alloc);
             if (healthPayloadFull(alloc, .{
                 .uptime = uptime,
                 .depth = buf.totalLen(),
@@ -292,6 +299,7 @@ fn runAgent(alloc: std.mem.Allocator) anyerror!void {
                 .key_protection = cfg.secret_store.protection(),
                 .sensors = sensors.slice(),
                 .update = upd.health(),
+                .platform = platform,
             })) |payload| {
                 defer alloc.free(payload);
                 queueEvent(&buf, "agent_health", payload);
@@ -479,7 +487,7 @@ fn runAgent(alloc: std.mem.Allocator) anyerror!void {
                         .occurred_at = item.occurred_at,
                         .payload = item.payload,
                     }) catch |err| {
-                        eventlog.noteQueueDrop();
+                        eventlog.noteQueueDrop(item.channel);
                         std.debug.print("queue {s} failed: {s}\n", .{ item.event_type, @errorName(err) });
                     };
                 }
@@ -643,40 +651,53 @@ fn acceptOwnKeyWrite(alloc: std.mem.Allocator, mon: *tamper.Monitor, state_path:
     mon.acceptOwnWrite(path);
 }
 
-/// Per-sensor status for agent_health. Windows channels report their own
-/// sensor_health; here the launch tracker reports running with its last event
-/// age, and on Linux the kernel source reports which one is active, its
-/// status and its event rate.
+/// Per-sensor status for agent_health. On Windows, every event log channel
+/// with its last event age and drop count. The launch tracker does nothing
+/// there, so it is not listed as running. Elsewhere, the launch tracker, and
+/// on Linux the kernel source with its status and event rate.
 const SensorList = struct {
-    items: [2]SensorEntry,
-    len: usize,
+    items: [windows_events.channels.len + 2]SensorEntry = undefined,
+    len: usize = 0,
+    fn add(self: *SensorList, entry: SensorEntry) void {
+        self.items[self.len] = entry;
+        self.len += 1;
+    }
     fn slice(self: *const SensorList) []const SensorEntry {
         return self.items[0..self.len];
     }
 };
 
-fn sensorStatus(kernel: *linux_sensor.Sensor) SensorList {
+fn sensorStatus(kernel: *linux_sensor.Sensor, eventlog: *const windows_events.Collector) SensorList {
+    var out: SensorList = .{};
+    if (builtin.target.os.tag == .windows) {
+        addWindowsSensors(&out, &eventlog.sensors());
+        return out;
+    }
     const now = iox.timestamp();
     const age = struct {
         fn of(n: i64, last: i64) ?i64 {
             return if (last == 0) null else @max(n - last, 0);
         }
     }.of;
-    var out = SensorList{ .items = .{
-        .{ .name = "process_events", .status = "running", .last_event_age_seconds = age(now, process_tracker_last_event) },
-        .{ .name = "linux_kernel", .status = "unknown" },
-    }, .len = 1 };
-    if (builtin.target.os.tag == .linux) {
-        out.len = 2;
-        out.items[1] = .{
-            .name = "linux_kernel",
-            .status = kernel.status(),
-            .last_event_age_seconds = age(now, kernel.last_event),
-            .source = @tagName(kernel.source),
-            .events_per_minute = kernel.takeRate(),
-        };
-    }
+    out.add(.{ .name = "process_events", .status = "running", .last_event_age_seconds = age(now, process_tracker_last_event), .source = process_events.sensor_id });
+    if (builtin.target.os.tag == .linux) out.add(.{
+        .name = "linux_kernel",
+        .status = kernel.status(),
+        .last_event_age_seconds = age(now, kernel.last_event),
+        .source = @tagName(kernel.source),
+        .events_per_minute = kernel.takeRate(),
+    });
     return out;
+}
+
+fn addWindowsSensors(out: *SensorList, reports: []const windows_events.SensorReport) void {
+    for (reports) |r| out.add(.{
+        .name = r.name,
+        .status = r.status,
+        .last_event_age_seconds = r.last_event_age_seconds,
+        .source = r.sensor,
+        .events_dropped = r.events_dropped,
+    });
 }
 
 /// Drop reconciliation payloads the kernel source already reported. Frees
@@ -838,6 +859,7 @@ test "main module loads" {
     _ = iox;
     _ = entity;
     _ = @import("schema_check.zig");
+    _ = @import("sensor_catalog.zig");
     _ = @import("yara.zig");
     _ = @import("rule_pack.zig");
     _ = @import("yara_scanner.zig");
@@ -974,9 +996,11 @@ pub const SensorEntry = struct {
     name: []const u8,
     status: []const u8,
     last_event_age_seconds: ?i64 = null,
-    /// Linux kernel source (#59): which one is active and its event rate.
+    /// `sensor` id its events carry, or the active Linux kernel source (#59).
     source: ?[]const u8 = null,
     events_per_minute: ?u64 = null,
+    /// Events lost since the agent started.
+    events_dropped: ?u64 = null,
 };
 
 pub const HealthInput = struct {
@@ -987,6 +1011,7 @@ pub const HealthInput = struct {
     key_protection: ?[]const u8 = null,
     sensors: []const SensorEntry = &.{.{ .name = "process_events", .status = "unknown" }},
     update: ?updater.HealthState = null,
+    platform: ?platform_version.PlatformInfo = null,
 };
 
 fn healthPayloadFull(alloc: std.mem.Allocator, in: HealthInput) ![]u8 {
@@ -999,6 +1024,7 @@ fn healthPayloadFull(alloc: std.mem.Allocator, in: HealthInput) ![]u8 {
         .key_protection = in.key_protection,
         .sensors = in.sensors,
         .update = in.update,
+        .platform = in.platform,
     }, .{ .emit_null_optional_fields = false });
 }
 
@@ -1017,11 +1043,30 @@ test "agent_health payload matches its schema" {
             .{ .name = "linux_kernel", .status = "degraded", .source = "proc_poller", .events_per_minute = 0 },
         },
         .update = .{ .state = .idle, .ring = "50", .bucket = 42 },
+        .platform = .{ .os_version = "10.0.26200.9818", .product_type = .workstation, .wesp_runtime = true },
     });
     defer std.testing.allocator.free(full);
     try @import("schema_check.zig").expectValid(std.testing.allocator, "agent_health", full);
     try std.testing.expect(std.mem.indexOf(u8, full, "\"key_protection\":\"dpapi\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, full, "\"state\":\"idle\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, full, "\"platform\":{\"os_version\":\"10.0.26200.9818\",\"product_type\":\"workstation\",\"wesp_runtime\":true}") != null);
+}
+
+test "agent_health lists every Windows channel and matches its schema" {
+    const alloc = std.testing.allocator;
+    var health: windows_events.Health = .{};
+    _ = health.subscribed(0, .missing, 15007, 100);
+    _ = health.subscribed(1, .ok, 0, 100);
+    _ = health.subscribed(5, .access_denied, 5, 100);
+    var list: SensorList = .{};
+    addWindowsSensors(&list, &windows_events.sensorReports(&health, &.{ 0, 7, 0, 0, 0, 0 }, 160));
+    try std.testing.expectEqual(windows_events.channels.len, list.len);
+    const p = try healthPayloadFull(alloc, .{ .uptime = 5, .depth = 0, .next_sequence = 1, .boot_id = entity.nil_uuid, .sensors = list.slice() });
+    defer alloc.free(p);
+    try @import("schema_check.zig").expectValid(alloc, "agent_health", p);
+    try std.testing.expect(std.mem.indexOf(u8, p, "{\"name\":\"Security\",\"status\":\"running\",\"last_event_age_seconds\":60,\"source\":\"security\",\"events_dropped\":7}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, p, "\"status\":\"missing\",\"source\":\"sysmon\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, p, "process_events") == null);
 }
 
 fn queueEvent(buf: *buffer.Buffer, event_type: []const u8, payload: []const u8) void {
