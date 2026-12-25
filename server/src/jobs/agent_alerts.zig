@@ -327,9 +327,9 @@ pub fn recordSensor(
     const dropped: ?[]const u8 = if (report.events_dropped) |n| std.fmt.bufPrint(&dbuf, "{d}", .{@max(n, 0)}) catch null else null;
     try conn.execNoRows(
         \\INSERT INTO sensor_status (tenant_id, agent_id, sensor, state, state_since, was_running, continuous, last_event_at, updated_at,
-        \\  source, events_dropped)
+        \\  source, events_dropped, reported_state)
         \\VALUES ($1::uuid, $2::uuid, $3, $4, $5::timestamptz, $6::boolean, $7::boolean, $8::timestamptz, $5::timestamptz,
-        \\  $9, COALESCE($10::bigint, 0))
+        \\  $9, COALESCE($10::bigint, 0), left($11, 32))
         \\ON CONFLICT (tenant_id, agent_id, sensor) DO UPDATE SET
         \\  state = EXCLUDED.state,
         \\  state_since = CASE WHEN sensor_status.state = EXCLUDED.state THEN sensor_status.state_since ELSE EXCLUDED.state_since END,
@@ -337,7 +337,8 @@ pub fn recordSensor(
         \\  last_event_at = COALESCE(EXCLUDED.last_event_at, sensor_status.last_event_at),
         \\  updated_at = EXCLUDED.updated_at,
         \\  source = COALESCE(EXCLUDED.source, sensor_status.source),
-        \\  events_dropped = COALESCE($10::bigint, sensor_status.events_dropped)
+        \\  events_dropped = COALESCE($10::bigint, sensor_status.events_dropped),
+        \\  reported_state = EXCLUDED.reported_state
     , &.{
         .{ .text = tenant },
         .{ .text = agent_id },
@@ -349,6 +350,7 @@ pub fn recordSensor(
         if (last_event) |l| .{ .text = l } else .{ .null = {} },
         if (report.source) |v| .{ .text = v } else .{ .null = {} },
         if (dropped) |v| .{ .text = v } else .{ .null = {} },
+        .{ .text = report.state },
     });
 
     if (state == .running) {
@@ -547,18 +549,26 @@ fn recordPlatform(conn: *pg.Conn, tenant: []const u8, agent_id: []const u8, obj:
         for ([_][]const u8{ "workstation", "domain_controller", "server" }) |k| if (std.mem.eql(u8, k, t)) break :known t;
         break :known null;
     } else null;
-    const runtime: ?bool = if (p.object.get("wesp_runtime")) |r| (if (r == .bool) r.bool else null) else null;
     try conn.execNoRows(
-        \\UPDATE agents SET os_version = $3, os_product_type = $4, wesp_runtime = $5::boolean, platform_reported_at = $6::timestamptz
+        \\UPDATE agents SET os_version = $3, os_product_type = $4, wesp_runtime = $5::boolean, platform_reported_at = $6::timestamptz,
+        \\  process_auditing = $7::boolean, process_command_lines = $8::boolean
         \\WHERE id = $1::uuid AND tenant_id = $2::uuid
     , &.{
         .{ .text = agent_id },
         .{ .text = tenant },
         .{ .text = version },
         if (product) |t| .{ .text = t } else .{ .null = {} },
-        if (runtime) |r| .{ .text = if (r) "true" else "false" } else .{ .null = {} },
+        boolField(p.object, "wesp_runtime"),
         .{ .text = now_rfc3339 },
+        boolField(p.object, "process_auditing"),
+        boolField(p.object, "process_command_lines"),
     });
+}
+
+fn boolField(obj: std.json.ObjectMap, name: []const u8) pg.Value {
+    const v = obj.get(name) orelse return .{ .null = {} };
+    if (v != .bool) return .{ .null = {} };
+    return .{ .text = if (v.bool) "true" else "false" };
 }
 
 fn intField(obj: std.json.ObjectMap, name: []const u8) ?i64 {

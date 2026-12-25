@@ -141,6 +141,14 @@
         "wesp_runtime": {
           "type": "boolean",
           "description": "espclient.dll and wesp.sys are on disk. Not a sign that Tawny uses them."
+        },
+        "process_auditing": {
+          "type": "boolean",
+          "description": "The Windows audit policy records process starts (Security 4688). Left out when it cannot be read."
+        },
+        "process_command_lines": {
+          "type": "boolean",
+          "description": "Security 4688 includes the command line."
         }
       }
     }

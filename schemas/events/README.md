@@ -12,6 +12,12 @@ checker covers `type`, `required`, `properties`, `items`, `enum`, `const`,
 `anyOf`, `minLength`, `maxLength`, `minimum` and `$ref`. `pattern` and
 `format` are documentation only.
 
+`sensors.json` is not a schema. It lists the fields each sensor fills for each
+event type, and the sensors each kind of host runs. The agent's tests compare
+it with what the mappers send (`agent/src/sensor_catalog.zig`). The server embeds
+a copy to work out which rules work on which host
+(`server/src/detect/sensor_fit.zig`), and a test fails when the two differ.
+
 P3 types keep their current payloads and have no schema yet:
 `process_snapshot`, `network_snapshot`, `user_session`, `system_info`,
 `file_integrity`, `file_event`, `package_inventory`, `editor_extension`,

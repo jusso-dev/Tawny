@@ -22,6 +22,8 @@
   "platform": {
     "os_version": "10.0.26200.9818",
     "product_type": "workstation",
-    "wesp_runtime": true
+    "wesp_runtime": true,
+    "process_auditing": true,
+    "process_command_lines": false
   }
 }

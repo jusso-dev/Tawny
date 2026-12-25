@@ -2206,11 +2206,13 @@ class RoleAndIncidentContractTests(unittest.TestCase):
         self.assertIn({"release": "25H2", "build": "10.0.26200.9818"}, fleet["minimum_builds"])
         self.assertEqual((row["state"], row["platform_reported_at"]), ("unknown", None))
         self.assertEqual(sum(fleet["states"].values()), fleet["windows_agents"])
+        self.assertEqual(sum(fleet["process_sensors"].values()), fleet["windows_agents"])
 
-        def health(version: str, sysmon: str) -> dict:
+        def health(version: str, sysmon: str, auditing: bool) -> dict:
             return event("agent_health", {
                 "sensor_version": "0.1.0", "buffer_depth": 0, "uptime_seconds": 60,
-                "platform": {"os_version": version, "product_type": "workstation", "wesp_runtime": True},
+                "platform": {"os_version": version, "product_type": "workstation", "wesp_runtime": True,
+                             "process_auditing": auditing, "process_command_lines": False},
                 "sensors": [
                     {"name": "Microsoft-Windows-Sysmon/Operational", "status": sysmon, "source": "sysmon", "last_event_age_seconds": 2, "events_dropped": 3},
                     {"name": "Security", "status": "running", "source": "security", "last_event_age_seconds": 1, "events_dropped": 0},
@@ -2218,20 +2220,26 @@ class RoleAndIncidentContractTests(unittest.TestCase):
             })
 
         # The heartbeat's facts replace the enrolment version.
-        code, _b, raw = post_events(agent, [health("10.0.26200.9817", "running")])
+        code, _b, raw = post_events(agent, [health("10.0.26200.9817", "running", False)])
         self.assertEqual(code, 202, raw[:400])
         _fleet, row = fleet_row()
         self.assertEqual((row["state"], row["process_sensor"], row["os_version"]), ("update_required", "sysmon", "10.0.26200.9817"))
-        code, _b, raw = post_events(agent, [health("10.0.26200.9818", "stopped")])
+        code, _b, raw = post_events(agent, [health("10.0.26200.9818", "stopped", True)])
         self.assertEqual(code, 202, raw[:400])
         _fleet, row = fleet_row()
         self.assertEqual((row["state"], row["process_sensor"], row["wesp_runtime"]), ("capable", "security", True))
+        # Same sensors with process auditing off: nothing records process starts.
+        code, _b, raw = post_events(agent, [health("10.0.26200.9818", "stopped", False)])
+        self.assertEqual(code, 202, raw[:400])
+        _fleet, row = fleet_row()
+        self.assertEqual((row["process_sensor"], row["process_auditing"]), ("none", False))
 
         code, one, raw = call("GET", f"/api/agents/{aid}")
         self.assertEqual(code, 200, raw[:300])
         assert isinstance(one, dict)
         self.assertEqual(one["wesp"]["state"], "capable")
         self.assertEqual(one["os_product_type"], "workstation")
+        self.assertIs(one["process_auditing"], False)
 
         code, sensors, raw = call("GET", f"/api/agents/{aid}/sensors")
         self.assertEqual(code, 200, raw[:300])
@@ -2239,6 +2247,7 @@ class RoleAndIncidentContractTests(unittest.TestCase):
         by_name = {s["sensor"]: s for s in sensors}
         sysmon = by_name["Microsoft-Windows-Sysmon/Operational"]
         self.assertEqual((sysmon["state"], sysmon["source"], sysmon["events_dropped"], sysmon["continuous"]), ("stopped", "sysmon", 3, True))
+        self.assertEqual(sysmon["reported_state"], "stopped")
         # It was running and stopped: that is an alert.
         self.assertIsNotNone(sysmon["open_alert_id"])
         self.assertIsNone(by_name["Security"]["open_alert_id"])
@@ -2263,6 +2272,8 @@ class RoleAndIncidentContractTests(unittest.TestCase):
             self.assertEqual(mine["profiles"]["windows_eventlog"]["missing"], ["parent.command_line"])
             planned = [p["id"] for p in fit["profiles"] if p["status"] == "planned"]
             self.assertEqual(planned, ["windows_wesp"])
+            for p in fit["profiles"]:
+                self.assertEqual(set(p["enabled_indicators"]), {"can_match", "cannot_match"})
             self.assertGreaterEqual(next(p for p in fit["profiles"] if p["id"] == "windows_eventlog")["enabled_rules"]["blind"], 1)
             code, lin, raw = call("GET", "/api/alert-rules/sensor-fit?platform=linux")
             self.assertEqual(code, 200, raw[:300])

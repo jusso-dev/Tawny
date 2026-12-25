@@ -34,6 +34,12 @@ pub const PlatformInfo = struct {
     /// are on disk (`espclient.dll`, the client library, and `wesp.sys`, the
     /// driver). It says the OS ships WESP, not that Tawny uses it.
     wesp_runtime: ?bool = null,
+    /// Windows only: the audit policy records successful process starts
+    /// (Security 4688). Off by default, and without Sysmon the only source.
+    /// Null when the policy can't be read.
+    process_auditing: ?bool = null,
+    /// Windows only: 4688 includes the command line.
+    process_command_lines: ?bool = null,
 
     pub fn deinit(self: PlatformInfo, alloc: std.mem.Allocator) void {
         alloc.free(self.os_version);
@@ -45,6 +51,11 @@ pub fn platformInfo(alloc: std.mem.Allocator) !PlatformInfo {
     if (builtin.target.os.tag == .windows) {
         info.product_type = windowsProductType();
         info.wesp_runtime = wespRuntimePresent();
+        info.process_auditing = processAuditing();
+        info.process_command_lines = (registryDword(
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit",
+            "ProcessCreationIncludeCmdLine_Enabled",
+        ) orelse 0) == 1;
     }
     return info;
 }
@@ -85,6 +96,18 @@ const RTL_OSVERSIONINFOEXW = extern struct {
     wReserved: u8,
 };
 
+const GUID = extern struct { a: u32, b: u16, c: u16, d: [8]u8 };
+
+const AUDIT_POLICY_INFORMATION = extern struct {
+    AuditSubCategoryGuid: GUID,
+    AuditingInformation: u32,
+    AuditCategoryGuid: GUID,
+};
+
+/// `Audit_DetailedTracking_ProcessCreation` in ntsecapi.h.
+const process_creation_guid: GUID = .{ .a = 0x0cce922b, .b = 0x69ae, .c = 0x11d9, .d = .{ 0xbe, 0xd3, 0x50, 0x50, 0x54, 0x50, 0x30, 0x30 } };
+const POLICY_AUDIT_EVENT_SUCCESS: u32 = 0x1;
+
 const WINAPI: std.lang.CallingConvention = .winapi;
 const HKEY_LOCAL_MACHINE: usize = 0x80000002;
 const RRF_RT_REG_DWORD: u32 = 0x00000010;
@@ -93,6 +116,8 @@ const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 
 extern "ntdll" fn RtlGetVersion(lpVersionInformation: *RTL_OSVERSIONINFOEXW) callconv(.c) i32;
 extern "advapi32" fn RegGetValueW(hkey: usize, subkey: [*:0]const u16, value: [*:0]const u16, flags: u32, kind: ?*u32, data: ?*anyopaque, size: ?*u32) callconv(WINAPI) i32;
+extern "advapi32" fn AuditQuerySystemPolicy(subcategories: *const GUID, count: u32, policy: *?*AUDIT_POLICY_INFORMATION) callconv(WINAPI) u8;
+extern "advapi32" fn AuditFree(buffer: *anyopaque) callconv(WINAPI) void;
 extern "kernel32" fn GetSystemDirectoryW(buffer: [*]u16, size: u32) callconv(WINAPI) u32;
 extern "kernel32" fn GetFileAttributesW(name: [*:0]const u16) callconv(WINAPI) u32;
 
@@ -110,18 +135,31 @@ fn windowsVersion(alloc: std.mem.Allocator) ![]u8 {
 
 /// `UBR`: the part after the build in `winver`. Null when it can't be read.
 fn updateRevision() ?u32 {
+    return registryDword("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "UBR");
+}
+
+fn registryDword(comptime key: []const u8, comptime name: []const u8) ?u32 {
     var value: u32 = 0;
     var size: u32 = @sizeOf(u32);
     const rc = RegGetValueW(
         HKEY_LOCAL_MACHINE,
-        std.unicode.utf8ToUtf16LeStringLiteral("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
-        std.unicode.utf8ToUtf16LeStringLiteral("UBR"),
+        std.unicode.utf8ToUtf16LeStringLiteral(key),
+        std.unicode.utf8ToUtf16LeStringLiteral(name),
         RRF_RT_REG_DWORD,
         null,
         &value,
         &size,
     );
     return if (rc == 0) value else null;
+}
+
+/// Needs an administrator or LocalSystem, which the service runs as.
+fn processAuditing() ?bool {
+    var policy: ?*AUDIT_POLICY_INFORMATION = null;
+    if (AuditQuerySystemPolicy(&process_creation_guid, 1, &policy) == 0) return null;
+    const p = policy orelse return null;
+    defer AuditFree(p);
+    return p.AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS != 0;
 }
 
 fn windowsProductType() ?ProductType {
@@ -227,6 +265,7 @@ test "product type values match winnt.h" {
     try std.testing.expectEqual(ProductType.server, productTypeFrom(3).?);
     try std.testing.expect(productTypeFrom(0) == null);
     try std.testing.expectEqual(@as(usize, 284), @sizeOf(RTL_OSVERSIONINFOEXW));
+    try std.testing.expectEqual(@as(usize, 36), @sizeOf(AUDIT_POLICY_INFORMATION));
 }
 
 test "platform info carries Windows facts on Windows only" {
@@ -237,6 +276,8 @@ test "platform info carries Windows facts on Windows only" {
     const windows = builtin.target.os.tag == .windows;
     try std.testing.expectEqual(windows, info.product_type != null);
     try std.testing.expectEqual(windows, info.wesp_runtime != null);
+    try std.testing.expectEqual(windows, info.process_command_lines != null);
+    if (!windows) try std.testing.expect(info.process_auditing == null);
 }
 
 test "osVersion reports a real macOS product version" {

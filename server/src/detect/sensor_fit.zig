@@ -69,6 +69,8 @@ const envelope = [_][]const u8{ "sensor", "channel", "event_id", "record_id", "t
 pub const Catalog = struct {
     sensors: []const Sensor,
     profiles: []const Profile,
+    /// Event types Tawny gathers itself on every host.
+    collectors: []const []const u8,
 
     pub fn load(arena: std.mem.Allocator) !Catalog {
         const doc = try std.json.parseFromSliceLeaky(std.json.Value, arena, catalog_json, .{});
@@ -80,7 +82,21 @@ pub const Catalog = struct {
             .enrich = if (v.object.get("enrich")) |e| e.object else null,
         };
         const profiles = try std.json.parseFromValueLeaky([]const Profile, arena, doc.object.get("profiles").?, .{ .ignore_unknown_fields = true });
-        return .{ .sensors = sensors, .profiles = profiles };
+        const collectors = try std.json.parseFromValueLeaky([]const []const u8, arena, doc.object.get("collectors").?, .{});
+        return .{ .sensors = sensors, .profiles = profiles, .collectors = collectors };
+    }
+
+    fn fromCollector(self: Catalog, event_type: []const u8) bool {
+        for (self.collectors) |c| if (std.mem.eql(u8, c, event_type)) return true;
+        return false;
+    }
+
+    /// Is `event_type` one the catalogue knows? A rule on any other type can't
+    /// be judged.
+    pub fn knows(self: Catalog, event_type: []const u8) bool {
+        if (self.fromCollector(event_type)) return true;
+        for (self.sensors) |s| if (s.events.contains(event_type)) return true;
+        return false;
     }
 
     pub fn profile(self: Catalog, id: []const u8) ?Profile {
@@ -127,6 +143,8 @@ pub const Catalog = struct {
     /// `by` key there? An event without a key is ignored, so a missing key
     /// means the rule never fires.
     fn part(self: Catalog, w: *Walk, p: Profile, event_type: []const u8, expr: ast.Node, by: []const []const u8, enriched: bool) !bool {
+        // The same on every host, so the sensor makes no difference.
+        if (self.fromCollector(event_type)) return true;
         w.fields = self.fields(p, event_type, enriched) orelse {
             try w.note(try std.fmt.allocPrint(w.arena, "{s} events", .{event_type}));
             return false;
@@ -266,6 +284,13 @@ test "fit tells full, partial and blind apart" {
     const none = try env.fit("windows_eventlog", access, true);
     try testing.expectEqual(Fit.blind, none.fit);
     try testing.expectEqualStrings("process_access events", none.missing[0]);
+
+    // Tawny's own collectors run on every host. An unknown type is not judged.
+    const a = env.arena.allocator();
+    const snap: tawny_rule.Rule = .{ .atomic = .{ .event_type = "network_snapshot", .expr = .{ .pred = .{ .field = .{ .path = "connections.remote_address" }, .op = .exists } } } };
+    try testing.expectEqual(Fit.full, (try env.cat.assess(a, env.cat.profile("windows_eventlog").?, snap, true)).fit);
+    try testing.expect(env.cat.knows("network_snapshot") and env.cat.knows("process_start"));
+    try testing.expect(!env.cat.knows("made_up"));
 }
 
 test "embedded sensor catalogue matches schemas/events" {

@@ -64,18 +64,18 @@ pub fn classify(f: Facts) Verdict {
         return .{ .state = .not_supported, .reason = "Windows Server. Microsoft lists Windows 11 client releases only." };
     };
     const v = parseVersion(f.os_version) orelse return .{ .state = .unknown, .reason = "The agent has not reported a Windows build." };
-    if (v.major != 10 or v.build < windows_11_first_build) return .{ .state = .not_supported, .reason = "Older than Windows 11." };
+    if (v.major != 10 or v.build < windows_11_first_build) return .{ .state = .not_supported, .reason = "WESP needs Windows 11." };
     for (floors) |floor| {
         if (v.build != floor.build) continue;
         const rev = v.revision orelse return .{ .state = .unknown, .reason = "The release has WESP, but the agent did not report the update level. Update the agent." };
-        if (rev < floor.revision) return .{ .state = .update_required, .reason = "The release has WESP from the October 2026 update. Install a later cumulative update." };
+        if (rev < floor.revision) return .{ .state = .update_required, .reason = "This Windows release supports WESP from the October 2026 update onwards." };
         if (f.runtime == false) return .{ .state = .unknown, .reason = "The build has WESP, but espclient.dll or wesp.sys was not found. Check the endpoint." };
-        return .{ .state = .capable, .reason = "Supported Windows 11 build." };
+        return .{ .state = .capable, .reason = "This Windows 11 build supports WESP." };
     }
     if (v.build == shared_build and f.product_type == null) {
         return .{ .state = .unknown, .reason = "Build 26100 is Windows 11 24H2 or Windows Server 2025. Update the agent to tell them apart." };
     }
-    if (v.build < floors[0].build) return .{ .state = .upgrade_required, .reason = "Needs Windows 11 25H2 or 26H2." };
+    if (v.build < floors[0].build) return .{ .state = .upgrade_required, .reason = "WESP needs Windows 11 25H2 or 26H2." };
     return .{ .state = .unknown, .reason = "This build is not on Microsoft's list of supported releases." };
 }
 

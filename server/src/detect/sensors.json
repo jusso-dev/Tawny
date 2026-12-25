@@ -1,5 +1,5 @@
 {
- "description": "Which payload fields each sensor fills, by event type. `sensor` in a payload is one of these ids. Agent tests check shipping sensors against what the mappers send. `enrich` lists fields a planned sensor does not supply and the agent would have to add. A `profile` is what one host runs; for each event type its first listed sensor that sends it is the source.",
+ "description": "Which payload fields each sensor fills, by event type. `sensor` in a payload is one of these ids. Agent tests check shipping sensors against what the mappers send. `enrich` lists fields a planned sensor does not supply and the agent would have to add. A `profile` is what one host runs; for each event type its first listed sensor that sends it is the source. `collectors` are event types Tawny gathers itself on every host, whatever the sensor.",
  "sensors": [
   {
    "id": "sysmon",
@@ -126,6 +126,15 @@
    }
   },
   {
+   "id": "dns_collector",
+   "label": "Resolver log and hosts file",
+   "platform": "linux, macos",
+   "status": "shipping",
+   "events": {
+    "dns_query": ["pid", "process_name", "qname", "qtype", "resolver", "response_ips"]
+   }
+  },
+  {
    "id": "wesp",
    "label": "Windows endpoint security platform",
    "platform": "windows",
@@ -189,28 +198,29 @@
    "label": "Linux with audit",
    "platform": "linux",
    "status": "shipping",
-   "sensors": ["linux_audit"]
+   "sensors": ["linux_audit", "dns_collector"]
   },
   {
    "id": "linux_tetragon",
    "label": "Linux with Tetragon",
    "platform": "linux",
    "status": "shipping",
-   "sensors": ["tetragon"]
+   "sensors": ["tetragon", "dns_collector"]
   },
   {
    "id": "linux_poller",
    "label": "Linux without a kernel sensor",
    "platform": "linux",
    "status": "shipping",
-   "sensors": ["proc_poller"]
+   "sensors": ["proc_poller", "dns_collector"]
   },
   {
    "id": "macos",
    "label": "macOS",
    "platform": "macos",
    "status": "shipping",
-   "sensors": ["libproc"]
+   "sensors": ["libproc", "dns_collector"]
   }
- ]
+ ],
+ "collectors": ["agent_health", "agent_tamper", "browser_extension", "editor_extension", "file_event", "file_integrity", "mcp_config", "network_snapshot", "package_inventory", "process_snapshot", "sensor_health", "system_info", "user_session", "yara_match"]
 }

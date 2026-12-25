@@ -231,7 +231,7 @@ fn auth_parse_ts(text: []const u8) ?i64 {
 
 fn agentSummaryJson(allocator: std.mem.Allocator, cols: []const ?[]u8) ![]u8 {
     // id, hostname, os, os_version, agent_version, arch, status, last_hb, enrolled, public_ip, tags,
-    // os_product_type, wesp_runtime
+    // os_product_type, wesp_runtime, process_auditing, process_command_lines
     const verdict = wesp.classify(.{
         .os = cols[2] orelse "",
         .os_version = cols[3] orelse "",
@@ -275,13 +275,14 @@ fn agentSummaryJson(allocator: std.mem.Allocator, cols: []const ?[]u8) ![]u8 {
     }
     defer allocator.free(tags_json);
     return std.fmt.allocPrint(allocator,
-        \\{{"id":{s},"hostname":{s},"operating_system":{s},"os_version":{s},"agent_version":{s},"architecture":{s},"status":{s},"last_heartbeat_at":{s},"enrolled_at":{s},"public_ip":{s},"tags":{s},"os_product_type":{s},"wesp":{{"state":"{s}","reason":{s}}}}}
-    , .{ id, host, os, osv, ver, arch, status, lhb, enr, pip, tags_json, product, @tagName(verdict.state), why });
+        \\{{"id":{s},"hostname":{s},"operating_system":{s},"os_version":{s},"agent_version":{s},"architecture":{s},"status":{s},"last_heartbeat_at":{s},"enrolled_at":{s},"public_ip":{s},"tags":{s},"os_product_type":{s},"process_auditing":{s},"process_command_lines":{s},"wesp":{{"state":"{s}","reason":{s}}}}}
+    , .{ id, host, os, osv, ver, arch, status, lhb, enr, pip, tags_json, product, cols[13] orelse "null", cols[14] orelse "null", @tagName(verdict.state), why });
 }
 
 const agent_select =
     \\SELECT id::text, hostname, operating_system, os_version, agent_version, architecture, status,
-    \\       last_heartbeat_at::text, enrolled_at::text, public_ip, tags::text, os_product_type, wesp_runtime::text
+    \\       last_heartbeat_at::text, enrolled_at::text, public_ip, tags::text, os_product_type, wesp_runtime::text,
+    \\       process_auditing::text, process_command_lines::text
     \\FROM agents
 ;
 

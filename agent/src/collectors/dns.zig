@@ -4,6 +4,9 @@ const iox = @import("../io_compat.zig");
 
 const dnslog = if (builtin.target.os.tag == .macos) @import("../platform/macos/dnslog.zig") else struct {};
 const libproc = if (builtin.target.os.tag == .macos) @import("../platform/macos/libproc.zig") else struct {};
+/// `sensor` id on queries from this collector (Linux and macOS). On Windows
+/// DNS comes from Sysmon.
+pub const sensor_id = "dns_collector";
 const mac_retry_seconds: i64 = 3600;
 /// Redacted querier lines (with no readable ones) before we conclude the
 /// host has no private-data override and stop the stream.
@@ -21,7 +24,7 @@ fn buildMacosPayload(alloc: std.mem.Allocator, r: *const dnslog.Resolved) ![]u8 
     var payload: std.Io.Writer.Allocating = .init(alloc);
     errdefer payload.deinit();
     const w = &payload.writer;
-    try w.writeAll("{\"qname\":");
+    try w.writeAll("{\"sensor\":\"" ++ sensor_id ++ "\",\"qname\":");
     try std.json.Stringify.value(r.query.name(), .{}, w);
     try w.writeAll(",\"qtype\":");
     try std.json.Stringify.value(r.query.typeName(), .{}, w);
@@ -263,7 +266,7 @@ fn parseLine(alloc: std.mem.Allocator, line: []const u8, out: *std.array_list.Ma
     errdefer payload.deinit();
     const w = &payload.writer;
 
-    try w.writeAll("{\"qname\":");
+    try w.writeAll("{\"sensor\":\"" ++ sensor_id ++ "\",\"qname\":");
     try std.json.Stringify.value(qname, .{}, w);
     try w.writeAll(",\"qtype\":");
     try std.json.Stringify.value(qtype, .{}, w);
@@ -413,7 +416,7 @@ fn appendHostsEntries(
             var payload: std.Io.Writer.Allocating = .init(alloc);
             errdefer payload.deinit();
             const w = &payload.writer;
-            try w.writeAll("{\"qname\":");
+            try w.writeAll("{\"sensor\":\"" ++ sensor_id ++ "\",\"qname\":");
             try std.json.Stringify.value(qname, .{}, w);
             try w.writeAll(",\"qtype\":");
             try std.json.Stringify.value(qtype, .{}, w);

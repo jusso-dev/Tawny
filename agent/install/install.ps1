@@ -296,7 +296,7 @@ function Install-TawnyAgent {
         if ($sysmon.Installed) {
             Write-Step "Sysmon is installed ($($sysmon.ServiceName), $($sysmon.Status)); the agent reads $($script:TawnySysmonChannel)."
         } else {
-            Write-Step "Sysmon is not installed. The agent falls back to Security 4688 for process starts and reports sensor_health degraded. Re-run with -InstallSysmon to add it."
+            Write-Step "Sysmon is not installed. Without it the agent sees process starts only if Windows process auditing is on (Security 4688), and reports sensor_health degraded. Re-run with -InstallSysmon to add it."
         }
     }
 

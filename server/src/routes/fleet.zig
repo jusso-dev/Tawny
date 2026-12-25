@@ -21,13 +21,18 @@ pub const routes = [_]@import("../http/permissions.zig").Route{
 };
 
 /// Where a Windows agent gets process starts now. `security` is the fallback
-/// (Security 4688) while Sysmon is missing, stopped or silent.
+/// (Security 4688) while Sysmon is missing, stopped or silent. It needs the
+/// process creation audit policy, which Windows has off by default: a Security
+/// log that delivers logons says nothing about process starts.
 pub const ProcessSensor = enum { sysmon, security, none, unknown };
 
-pub fn processSensor(sysmon_state: ?[]const u8, security_state: ?[]const u8) ProcessSensor {
+pub fn processSensor(sysmon_state: ?[]const u8, security_state: ?[]const u8, auditing: ?bool) ProcessSensor {
     if (sysmon_state == null and security_state == null) return .unknown;
     if (sysmon_state) |s| if (std.mem.eql(u8, s, "running")) return .sysmon;
-    if (security_state) |s| if (std.mem.eql(u8, s, "running") or std.mem.eql(u8, s, "silent")) return .security;
+    if (security_state) |s| if (std.mem.eql(u8, s, "running") or std.mem.eql(u8, s, "silent")) {
+        const on = auditing orelse return .unknown;
+        return if (on) .security else .none;
+    };
     return .none;
 }
 
@@ -43,7 +48,8 @@ pub fn wespReadiness(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std
     const arena = arena_state.allocator();
     const rows = try conn.exec(arena,
         \\SELECT ag.id::text, ag.hostname, ag.operating_system, ag.os_version, ag.os_product_type, ag.wesp_runtime::text,
-        \\  ag.platform_reported_at::text, sy.state, se.state
+        \\  ag.platform_reported_at::text, sy.state, se.state, ag.status,
+        \\  ag.process_auditing::text, ag.process_command_lines::text
         \\FROM agents ag
         \\LEFT JOIN sensor_status sy ON sy.tenant_id = ag.tenant_id AND sy.agent_id = ag.id AND sy.sensor = 'Microsoft-Windows-Sysmon/Operational'
         \\LEFT JOIN sensor_status se ON se.tenant_id = ag.tenant_id AND se.agent_id = ag.id AND se.sensor = 'Security'
@@ -54,6 +60,7 @@ pub fn wespReadiness(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std
     const Row = struct {
         id: []const u8,
         hostname: []const u8,
+        status: []const u8,
         os_version: []const u8,
         product_type: ?[]const u8,
         wesp_runtime: ?bool,
@@ -61,10 +68,14 @@ pub fn wespReadiness(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std
         state: []const u8,
         reason: []const u8,
         process_sensor: []const u8,
+        process_auditing: ?bool,
+        process_command_lines: ?bool,
     };
     var list: std.ArrayList(Row) = .empty;
     var states: std.EnumArray(wesp.State, u32) = .initFill(0);
+    // Online agents only: what an offline host last said is not coverage.
     var sensors: std.EnumArray(ProcessSensor, u32) = .initFill(0);
+    var not_online: u32 = 0;
     for (rows) |r| {
         const verdict = wesp.classify(.{
             .os = r.cols[2] orelse "",
@@ -72,12 +83,13 @@ pub fn wespReadiness(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std
             .product_type = r.cols[4],
             .runtime = boolText(r.cols[5]),
         });
-        const ps = processSensor(r.cols[7], r.cols[8]);
+        const ps = processSensor(r.cols[7], r.cols[8], boolText(r.cols[10]));
         states.getPtr(verdict.state).* += 1;
-        sensors.getPtr(ps).* += 1;
+        if (std.mem.eql(u8, r.cols[9] orelse "", "online")) sensors.getPtr(ps).* += 1 else not_online += 1;
         try list.append(arena, .{
             .id = r.cols[0] orelse "",
             .hostname = r.cols[1] orelse "",
+            .status = r.cols[9] orelse "unknown",
             .os_version = r.cols[3] orelse "",
             .product_type = r.cols[4],
             .wesp_runtime = boolText(r.cols[5]),
@@ -85,6 +97,8 @@ pub fn wespReadiness(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std
             .state = @tagName(verdict.state),
             .reason = verdict.reason,
             .process_sensor = @tagName(ps),
+            .process_auditing = boolText(r.cols[10]),
+            .process_command_lines = boolText(r.cols[11]),
         });
     }
     var minimum: [wesp.floors.len]struct { release: []const u8, build: []const u8 } = undefined;
@@ -109,6 +123,7 @@ pub fn wespReadiness(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std
             .security = sensors.get(.security),
             .none = sensors.get(.none),
             .unknown = sensors.get(.unknown),
+            .not_online = not_online,
         },
         .agents = list.items,
     }, .{}));
@@ -124,13 +139,16 @@ pub fn agentSensors(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std.
     if (found.len == 0) return util.problem(request, allocator, .not_found, "Agent not found.");
     const rows = try conn.exec(arena,
         \\SELECT sensor, source, state, continuous::text, state_since::text, last_event_at::text, events_dropped::text, updated_at::text,
-        \\  open_alert_id::text
+        \\  open_alert_id::text, reported_state
         \\FROM sensor_status WHERE tenant_id = $1::uuid AND agent_id = $2::uuid ORDER BY sensor
     , &.{ .{ .text = web.tenant_id }, .{ .text = id } });
     const Row = struct {
         sensor: []const u8,
         source: ?[]const u8,
+        /// running, silent, stopped or unknown: what alerts are raised on.
         state: []const u8,
+        /// The agent's own word: missing, access_denied, failed, degraded, ...
+        reported_state: ?[]const u8,
         /// Silence is news for these; the others are often quiet for hours.
         continuous: bool,
         state_since: ?[]const u8,
@@ -144,6 +162,7 @@ pub fn agentSensors(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std.
         .sensor = r.cols[0] orelse "",
         .source = r.cols[1],
         .state = r.cols[2] orelse "unknown",
+        .reported_state = r.cols[9],
         .continuous = boolText(r.cols[3]) orelse false,
         .state_since = r.cols[4],
         .last_event_at = r.cols[5],
@@ -155,7 +174,7 @@ pub fn agentSensors(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std.
 }
 
 /// A stored rule in the form the detect job runs, or null when it is not a
-/// field match (indicator and package rules).
+/// field match (package rules).
 fn storedRule(arena: std.mem.Allocator, format: []const u8, event_type: ?[]const u8, compiled: ?[]const u8, path: ?[]const u8) !?tawny_rule.Rule {
     if (std.mem.eql(u8, format, "sequence") or std.mem.eql(u8, format, "threshold")) {
         return tawny_rule.load(arena, compiled orelse return null) catch return null;
@@ -168,6 +187,16 @@ fn storedRule(arena: std.mem.Allocator, format: []const u8, event_type: ?[]const
     const p = path orelse return null;
     if (p.len == 0) return null;
     return .{ .atomic = .{ .event_type = et, .expr = .{ .pred = .{ .field = .{ .path = p }, .op = .exists } } } };
+}
+
+fn knowsRule(cat: sensor_fit.Catalog, rule: tawny_rule.Rule) bool {
+    return switch (rule) {
+        .atomic => |r| cat.knows(r.event_type),
+        .threshold => |r| cat.knows(r.event_type),
+        .sequence => |r| for (r.steps) |s| {
+            if (!cat.knows(s.event_type)) break false;
+        } else true,
+    };
 }
 
 pub fn sensorFit(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std.http.Server.Request, web: auth.WebUser, target: []const u8) !void {
@@ -189,6 +218,10 @@ pub fn sensorFit(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std.htt
     var jw: std.json.Stringify = .{ .writer = &out.writer };
     var counts = try arena.alloc(std.EnumArray(sensor_fit.Fit, u32), cat.profiles.len);
     for (counts) |*c| c.* = .initFill(0);
+    // Threat-intel indicators are counted apart. A feed adds hundreds, and
+    // listing them would bury the rules.
+    var indicators = try arena.alloc(struct { can_match: u32 = 0, cannot_match: u32 = 0 }, cat.profiles.len);
+    for (indicators) |*c| c.* = .{};
     var unassessed: u32 = 0;
     try jw.beginObject();
     try jw.objectField("platform");
@@ -201,6 +234,16 @@ pub fn sensorFit(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std.htt
             unassessed += 1;
             continue;
         };
+        if (!knowsRule(cat, rule)) {
+            unassessed += 1;
+            continue;
+        }
+        if (std.mem.eql(u8, r.cols[2] orelse "", "ioc")) {
+            if (enabled) for (cat.profiles, 0..) |p, i| {
+                if ((try cat.assess(arena, p, rule, true)).fit == .blind) indicators[i].cannot_match += 1 else indicators[i].can_match += 1;
+            };
+            continue;
+        }
         try jw.beginObject();
         try jw.objectField("id");
         try jw.write(r.cols[0]);
@@ -223,7 +266,7 @@ pub fn sensorFit(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std.htt
         try jw.endObject();
     }
     try jw.endArray();
-    // Indicator and package rules match values, not named fields.
+    // Package rules, and rules on an event type no sensor or collector sends.
     try jw.objectField("unassessed");
     try jw.write(unassessed);
     try jw.objectField("profiles");
@@ -235,6 +278,7 @@ pub fn sensorFit(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std.htt
             .label = p.label,
             .status = p.status,
             .enabled_rules = .{ .full = counts[i].get(.full), .partial = counts[i].get(.partial), .blind = counts[i].get(.blind) },
+            .enabled_indicators = indicators[i],
         });
     }
     try jw.endArray();
@@ -242,11 +286,14 @@ pub fn sensorFit(allocator: std.mem.Allocator, conn: *pg.Conn, request: *std.htt
     try util.respondJson(request, .ok, out.written());
 }
 
-test "process sensor prefers a running Sysmon and falls back to Security" {
-    try std.testing.expectEqual(ProcessSensor.sysmon, processSensor("running", "running"));
-    try std.testing.expectEqual(ProcessSensor.security, processSensor("stopped", "running"));
-    try std.testing.expectEqual(ProcessSensor.security, processSensor("silent", "silent"));
-    try std.testing.expectEqual(ProcessSensor.none, processSensor("stopped", "stopped"));
-    try std.testing.expectEqual(ProcessSensor.none, processSensor("stopped", null));
-    try std.testing.expectEqual(ProcessSensor.unknown, processSensor(null, null));
+test "process sensor prefers a running Sysmon and needs auditing to fall back" {
+    try std.testing.expectEqual(ProcessSensor.sysmon, processSensor("running", "running", false));
+    try std.testing.expectEqual(ProcessSensor.security, processSensor("stopped", "running", true));
+    try std.testing.expectEqual(ProcessSensor.security, processSensor("silent", "silent", true));
+    // Logons arrive, process starts do not.
+    try std.testing.expectEqual(ProcessSensor.none, processSensor("stopped", "running", false));
+    try std.testing.expectEqual(ProcessSensor.unknown, processSensor("stopped", "running", null));
+    try std.testing.expectEqual(ProcessSensor.none, processSensor("stopped", "stopped", true));
+    try std.testing.expectEqual(ProcessSensor.none, processSensor("stopped", null, true));
+    try std.testing.expectEqual(ProcessSensor.unknown, processSensor(null, null, null));
 }
